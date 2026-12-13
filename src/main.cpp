@@ -1,30 +1,21 @@
 #include <Arduino.h>
-#include <pico/stdlib.h>
 
 #include "hal/dac8551.h"
-#include "hal/midi_usb.h"
+#include "hal/midi_uart.h"
 #include "engines/midi_to_cv_engine.h"
 
 DAC8551 dac;
-openmodular::MidiUsb midiUsb;
-openmodular::MidiToCvEngine midiEngine(1000.0f);
+openmodular::MidiUart midiUart;
+openmodular::MidiToCvEngine midiEngine;
 std::uint32_t nextSampleUs = 0;
-
-void initVariant() {
-    if (!midiUsb.registerBeforeUsb()) {
-        panic("USB MIDI interface registration failed");
-    }
-}
+std::uint32_t lastLedToggleMs = 0;
+bool ledState = false;
 
 void setup() {
-}
-
-void loop() {
-    midiUsb.poll();
-}
-
-void setup1() {
     constexpr std::uint8_t kGateOutPin = 15;
+    pinMode(LED_BUILTIN, OUTPUT);
+    digitalWrite(LED_BUILTIN, LOW);
+    midiUart.begin();
     dac.begin();
     pinMode(kGateOutPin, OUTPUT);
     digitalWrite(kGateOutPin, LOW);
@@ -32,16 +23,26 @@ void setup1() {
     nextSampleUs = micros();
 }
 
-void loop1() {
+void loop() {
+    constexpr std::uint32_t kLedIntervalMs = 500;
     constexpr std::uint8_t kGateOutPin = 15;
     constexpr std::uint32_t kSamplePeriodUs = 1000;
+
+    const std::uint32_t nowMs = millis();
+    if (static_cast<std::uint32_t>(nowMs - lastLedToggleMs) >= kLedIntervalMs) {
+        lastLedToggleMs = nowMs;
+        ledState = !ledState;
+        digitalWrite(LED_BUILTIN, ledState ? HIGH : LOW);
+    }
+
+    midiUart.poll();
 
     const std::uint32_t now = micros();
     if (static_cast<std::int32_t>(now - nextSampleUs) >= 0) {
         nextSampleUs += kSamplePeriodUs;
 
-        openmodular::MidiMessage message{};
-        while (midiUsb.readMessage(message)) {
+        openmodular::MidiUartMessage message{};
+        while (midiUart.readMessage(message)) {
             midiEngine.onMidiMessage(message.status, message.data1, message.data2);
         }
 

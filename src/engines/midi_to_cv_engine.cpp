@@ -22,19 +22,16 @@ float clamp(float value, float minimum, float maximum) {
 
 } // namespace
 
-MidiToCvEngine::MidiToCvEngine(
-    float sampleRateHz,
-    std::uint8_t midiChannel,
-    float cvScaleCountsPerVolt,
-    std::int32_t cvOffsetCounts)
+MidiToCvEngine::MidiToCvEngine()
     : noteCount_(0),
-      sampleRateHz_(sampleRateHz > 0.0f ? sampleRateHz : 48000.0f),
+      sampleRateHz_(48000.0f),
       portamentoSeconds_(0.0f),
+      portamentoCoefficient_(1.0f),
       pitchBendRangeSemitones_(2.0f),
       pitchOffsetSemitones_(0.0f),
-      cvScaleCountsPerVolt_(cvScaleCountsPerVolt),
-      cvOffsetCounts_(cvOffsetCounts),
-      midiChannel_(midiChannel),
+      cvScaleCountsPerVolt_(65535.0f),
+      cvOffsetCounts_(0),
+      midiChannel_(0),
       pitchBend_(0.0f),
       targetSemitones_(0.0f),
       currentSemitones_(0.0f),
@@ -43,7 +40,18 @@ MidiToCvEngine::MidiToCvEngine(
       retriggerEnabled_(false),
       retriggerDurationSamples_(1),
       retriggerRemainingSamples_(0) {
+}
+
+MidiToCvEngine::MidiToCvEngine(
+    float sampleRateHz,
+    std::uint8_t midiChannel,
+    float cvScaleCountsPerVolt,
+    std::int32_t cvOffsetCounts)
+    : MidiToCvEngine() {
+    setSampleRate(sampleRateHz);
     setMidiChannel(midiChannel);
+    setCvScaleCountsPerVolt(cvScaleCountsPerVolt);
+    setCvOffsetCounts(cvOffsetCounts);
 }
 
 void MidiToCvEngine::init() {
@@ -54,6 +62,7 @@ void MidiToCvEngine::init() {
     cvRaw_ = 0;
     gate_ = false;
     retriggerRemainingSamples_ = 0;
+    updatePortamentoCoefficient();
 }
 
 bool MidiToCvEngine::acceptsChannel(std::uint8_t channel) const {
@@ -68,11 +77,26 @@ void MidiToCvEngine::setMidiChannel(std::uint8_t channel) {
 void MidiToCvEngine::setSampleRate(float sampleRateHz) {
     if (sampleRateHz > 0.0f) {
         sampleRateHz_ = sampleRateHz;
+        updatePortamentoCoefficient();
     }
 }
 
 void MidiToCvEngine::setPortamentoSeconds(float seconds) {
     portamentoSeconds_ = seconds > kMinimumPortamentoSeconds ? seconds : 0.0f;
+    updatePortamentoCoefficient();
+}
+
+void MidiToCvEngine::updatePortamentoCoefficient() {
+    if (portamentoSeconds_ <= kMinimumPortamentoSeconds) {
+        portamentoCoefficient_ = 1.0f;
+        return;
+    }
+
+    const float timeConstant = portamentoSeconds_ * sampleRateHz_;
+    portamentoCoefficient_ =
+        timeConstant > 0.0f
+            ? 1.0f - std::exp(-1.0f / timeConstant)
+            : 1.0f;
 }
 
 void MidiToCvEngine::setPitchBendRangeSemitones(float semitones) {
@@ -206,13 +230,8 @@ float MidiToCvEngine::processSample(float input) {
     if (portamentoSeconds_ <= 0.0f) {
         currentSemitones_ = targetSemitones_;
     } else {
-        const float timeConstant = portamentoSeconds_ * sampleRateHz_;
-        const float coefficient =
-            timeConstant > 0.0f
-                ? 1.0f - std::exp(-1.0f / timeConstant)
-                : 1.0f;
         currentSemitones_ +=
-            (targetSemitones_ - currentSemitones_) * coefficient;
+            (targetSemitones_ - currentSemitones_) * portamentoCoefficient_;
     }
 
     const float volts = currentSemitones_ / 12.0f;

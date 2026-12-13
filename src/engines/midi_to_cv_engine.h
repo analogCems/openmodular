@@ -10,8 +10,9 @@ class MidiToCvEngine : public SynthEngine {
 public:
     static constexpr std::uint8_t kMaxNotes = 8;
 
+    MidiToCvEngine();
     explicit MidiToCvEngine(
-        float sampleRateHz = 48000.0f,
+        float sampleRateHz,
         std::uint8_t midiChannel = 0,
         float cvScaleCountsPerVolt = 65535.0f,
         std::int32_t cvOffsetCounts = 0);
@@ -50,12 +51,14 @@ private:
     std::uint8_t topNote() const;
     float targetSemitones() const;
     std::uint16_t voltageToRaw(float volts) const;
+    void updatePortamentoCoefficient();
 
     NoteEntry noteStack_[kMaxNotes]{};
     std::uint8_t noteCount_;
 
     float sampleRateHz_;
     float portamentoSeconds_;
+    float portamentoCoefficient_;
     float pitchBendRangeSemitones_;
     float pitchOffsetSemitones_;
     float cvScaleCountsPerVolt_;
