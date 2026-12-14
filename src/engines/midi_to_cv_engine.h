@@ -2,11 +2,11 @@
 
 #include <cstdint>
 
-#include "synth_engine.h"
+#include "../app/shared_state.h"
 
 namespace openmodular {
 
-class MidiToCvEngine : public SynthEngine {
+class alignas(4) MidiToCvEngine {
 public:
     static constexpr std::uint8_t kMaxNotes = 8;
 
@@ -14,14 +14,14 @@ public:
     explicit MidiToCvEngine(
         float sampleRateHz,
         std::uint8_t midiChannel = 0,
-        float cvScaleCountsPerVolt = 65535.0f,
+        float cvScaleCountsPerVolt = 13107.0f,
         std::int32_t cvOffsetCounts = 0);
 
-    void init() override;
-    float processSample(float input) override;
-    void onMidiMessage(uint8_t status, uint8_t data1, uint8_t data2) override;
-    void updateParams(const SynthParams& params) override;
-    void drawUI() override;
+    void init();
+    float processSample(float input);
+    void onMidiMessage(uint8_t status, uint8_t data1, uint8_t data2);
+    void updateParams(const SynthParams& params);
+    void drawUI();
 
     void setMidiChannel(std::uint8_t midiChannel);
     void setSampleRate(float sampleRateHz);

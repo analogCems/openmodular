@@ -5,13 +5,13 @@
 
 namespace openmodular {
 
-struct MidiUartMessage {
+struct alignas(4) MidiUartMessage {
     std::uint8_t status;
     std::uint8_t data1;
     std::uint8_t data2;
 };
 
-class MidiUart {
+class alignas(4) MidiUart {
 public:
     void begin();
     void poll();

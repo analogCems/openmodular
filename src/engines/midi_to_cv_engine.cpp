@@ -1,7 +1,5 @@
 #include "midi_to_cv_engine.h"
 
-#include <cmath>
-
 namespace openmodular {
 
 namespace {
@@ -20,16 +18,36 @@ float clamp(float value, float minimum, float maximum) {
     return value;
 }
 
+float reciprocalApproximation(float value) {
+    if (value > 1.0e30f) {
+        return 0.0f;
+    }
+
+    float normalized = value;
+    float scale = 1.0f;
+    while (normalized >= 1.0f) {
+        normalized *= 0.5f;
+        scale *= 0.5f;
+    }
+
+    float reciprocal = 2.0f - normalized;
+    reciprocal *= 2.0f - normalized * reciprocal;
+    reciprocal *= 2.0f - normalized * reciprocal;
+    reciprocal *= 2.0f - normalized * reciprocal;
+    return reciprocal * scale;
+}
+
 } // namespace
 
 MidiToCvEngine::MidiToCvEngine()
-    : noteCount_(0),
-      sampleRateHz_(48000.0f),
+    : noteStack_{},
+      noteCount_(0),
+      sampleRateHz_(1000.0f),
       portamentoSeconds_(0.0f),
       portamentoCoefficient_(1.0f),
       pitchBendRangeSemitones_(2.0f),
       pitchOffsetSemitones_(0.0f),
-      cvScaleCountsPerVolt_(65535.0f),
+      cvScaleCountsPerVolt_(13107.0f),
       cvOffsetCounts_(0),
       midiChannel_(0),
       pitchBend_(0.0f),
@@ -93,10 +111,18 @@ void MidiToCvEngine::updatePortamentoCoefficient() {
     }
 
     const float timeConstant = portamentoSeconds_ * sampleRateHz_;
-    portamentoCoefficient_ =
-        timeConstant > 0.0f
-            ? 1.0f - std::exp(-1.0f / timeConstant)
-            : 1.0f;
+    if (timeConstant > 1.0e19f) {
+        portamentoCoefficient_ = 0.0f;
+        return;
+    }
+
+    const float numerator = 6.0f * timeConstant + 1.0f;
+    const float denominator =
+        6.0f * timeConstant * timeConstant +
+        4.0f * timeConstant + 1.0f;
+    const float coefficient =
+        numerator * reciprocalApproximation(denominator);
+    portamentoCoefficient_ = coefficient > 1.0f ? 1.0f : coefficient;
 }
 
 void MidiToCvEngine::setPitchBendRangeSemitones(float semitones) {
@@ -203,7 +229,7 @@ float MidiToCvEngine::targetSemitones() const {
     }
 
     const float noteSemitones =
-        static_cast<float>(topNote()) - 60.0f;
+        static_cast<float>(topNote()) - 36.0f;
     return noteSemitones + pitchOffsetSemitones_ + pitchBend_;
 }
 
@@ -234,9 +260,9 @@ float MidiToCvEngine::processSample(float input) {
             (targetSemitones_ - currentSemitones_) * portamentoCoefficient_;
     }
 
-    const float volts = currentSemitones_ / 12.0f;
+    const float volts = currentSemitones_ * 0.083333336f;
     cvRaw_ = voltageToRaw(volts);
-    return static_cast<float>(cvRaw_) / static_cast<float>(kCvRawMax);
+    return static_cast<float>(cvRaw_) * 0.000015259022f;
 }
 
 void MidiToCvEngine::onMidiMessage(
@@ -260,7 +286,7 @@ void MidiToCvEngine::onMidiMessage(
             (static_cast<std::uint32_t>(data2 & 0x7F) << 7) |
             (data1 & 0x7F);
         const float normalized =
-            static_cast<float>(bend) / 8192.0f - 1.0f;
+            static_cast<float>(bend) * 0.00012207031f - 1.0f;
         pitchBend_ = normalized * pitchBendRangeSemitones_;
         targetSemitones_ = targetSemitones();
     } else if (message == 0xB0 &&
