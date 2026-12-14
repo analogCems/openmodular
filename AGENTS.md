@@ -8,9 +8,9 @@ clásicos (ej. *Ornament & Crime*, *Plaits*, *Braids*).
 ## Plataforma y desarrollo
 
 - PlatformIO (`maxgerhardt/platform-raspberrypi`) con el framework Arduino de `earlephilhower` (`arduino-pico`).
-- Código C++17 (`build_flags = -std=gnu++17`). No agregar `-DUSE_TINYUSB` ni `board_build.usb_stack = adafruit_tinyusb` por ahora.
+- Código C++17. En esta rama experimental, MIDI USB nativo usa `build_flags = -std=gnu++17 -DNO_USB_SERIAL -DDISABLE_USB_SERIAL`; Earle Philhower 1.60400.0 reconoce `DISABLE_USB_SERIAL` para omitir CDC. No agregar `-DUSE_TINYUSB` ni `board_build.usb_stack = adafruit_tinyusb`.
 - Los entornos configurados son `pico` (RP2040) y `pico2` (RP2350).
-- MIDI USB está pospuesto temporalmente por errores de descriptor compuesto (`CDC+MIDI`) en Windows con `framework-arduinopico 1.60400`.
+- MIDI USB class-compliant está habilitado experimentalmente con la API nativa `<MIDIUSB.h>` de `arduino-pico`; `NO_USB_SERIAL` evita la interfaz CDC. MIDI DIN por UART0 permanece activo en paralelo.
 
 ## Hardware y pines
 
@@ -30,10 +30,11 @@ clásicos (ej. *Ornament & Crime*, *Plaits*, *Braids*).
 
 ## Arquitectura y restricciones de tiempo real
 
-- Core 1 se reserva para el procesamiento de tiempo real (DSP / CV / DAC / `GATE_OUT`).
-- Core 0 gestiona la interfaz de usuario (OLED, encoder, botones, potenciómetros) y recepción MIDI UART.
-- **Arranque seguro en Windows:** esperar ~1500 ms no bloqueantes (`millis() < 1500`) antes de iniciar el tráfico intensivo SPI/UART en tiempo real para permitir que Windows enumere limpiamente el puerto USB.
+- Core 1 se reserva para el procesamiento de tiempo real (DSP / CV / DAC / `GATE_OUT`) y consume mensajes MIDI.
+- Core 0 gestiona la interfaz de usuario (OLED, encoder, botones, potenciómetros) y recibe MIDI UART y USB.
+- **Arranque seguro en Windows:** esperar ~1500 ms no bloqueantes (`millis() < 1500`) antes de iniciar el tráfico SPI/UART de tiempo real, permitiendo que Windows enumere el dispositivo MIDI USB.
 - **Comunicación entre cores (RP2040 Cortex-M0+):** `std::atomic<uint32_t>::is_always_lock_free` es `false`; para colas SPSC lock-free usar índices `volatile std::size_t` con barreras `__dmb()` (`<hardware/sync.h>`).
+- MIDI USB se registra con `MIDIUSB.begin()` durante `setup()`; no llamar manualmente a `initVariant()`, `TinyUSBDevice.detach()` ni `TinyUSBDevice.attach()`.
 - **Evitar herencia virtual en RP2040:** en `framework-arduinopico 1.60400` el enlace de tablas virtuales (`virtual` / `vtable`) en motores C++ provoca bloqueos en el arranque; usar polimorfismo estático o punteros a función.
 - **Sin FPU en RP2040:** priorizar punto fijo o multiplicar por constantes precalculadas en lugar de divisiones `float` en tiempo real hasta migrar al RP2350.
 - Prohibido usar `delay()`, `malloc`, `new`, `std::vector` o `String` en `src/engines/` ni en el lazo de tiempo real.
@@ -44,3 +45,4 @@ Mantén la separación estricta entre HAL (`src/hal`), motores (`src/engines`) y
 
 - Compilar en Windows con: `C:\Users\cesve\.platformio\penv\Scripts\platformio.exe run -e pico` (y `-e pico2` para validar portabilidad).
 - **Flujo Git:** experimentar y probar en ramas (`exp/...` o `feat/...`); fusionar a `main` únicamente cuando el código haya sido validado físicamente en la protoboard.
+- **MIDI USB (validado en protoboard, Class-Compliant `PicoMIDI`):** usar `<MIDIUSB.h>` nativo de `arduino-pico` junto con `-DNO_USB_SERIAL` en `build_flags` (evita el conflicto de descriptor compuesto `CDC+MIDI` en Windows) y esperar ~1500 ms antes de iniciar el tráfico de tiempo real.
