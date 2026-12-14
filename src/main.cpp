@@ -3,9 +3,9 @@
 #include "hal/dac8551.h"
 #include "hal/midi_uart.h"
 #include "hal/midi_usb.h"
-#include "engines/midi_to_cv_engine.h"
+#include "engines/braids_engine.h"
 
-openmodular::MidiToCvEngine midiEngine;
+openmodular::BraidsEngine braidsEngine;
 openmodular::MidiUart midiUart;
 openmodular::MidiUsb midiUsb;
 DAC8551 dac;
@@ -43,9 +43,10 @@ void loop() {
 
 void loop1() {
     constexpr std::uint8_t kGateOutPin = 15;
-    constexpr std::uint32_t kSamplePeriodUs = 1000;
+    constexpr std::uint32_t kSamplePeriodUs = 21;
+    constexpr std::size_t kBlockSize = 32;
     static bool initialized = false;
-    static std::uint16_t lastCv = 0xFFFF;
+    static std::uint16_t audioBlock[kBlockSize];
 
     if (millis() < 1500) {
         return;
@@ -53,32 +54,32 @@ void loop1() {
 
     if (!initialized) {
         dac.begin();
-        midiEngine.init();
+        braidsEngine.init(48000.0f);
         nextSampleUs = micros();
         initialized = true;
     }
 
     openmodular::MidiUartMessage uartMessage{};
     while (midiUart.readMessage(uartMessage)) {
-        midiEngine.onMidiMessage(
+        braidsEngine.onMidiMessage(
             uartMessage.status, uartMessage.data1, uartMessage.data2);
     }
 
     openmodular::MidiUsbMessage usbMessage{};
     while (midiUsb.readMessage(usbMessage)) {
-        midiEngine.onMidiMessage(
+        braidsEngine.onMidiMessage(
             usbMessage.status, usbMessage.data1, usbMessage.data2);
     }
 
     const std::uint32_t nowUs = micros();
     if (static_cast<std::int32_t>(nowUs - nextSampleUs) >= 0) {
-        nextSampleUs += kSamplePeriodUs;
-        midiEngine.processSample(0.0f);
-        const std::uint16_t cv = midiEngine.getCvRaw();
-        if (cv != lastCv) {
-            dac.writeRaw(cv);
-            lastCv = cv;
+        braidsEngine.renderBlock(audioBlock, kBlockSize);
+        for (std::size_t i = 0; i < kBlockSize; ++i) {
+            while (static_cast<std::int32_t>(micros() - nextSampleUs) < 0) {
+            }
+            dac.writeRaw(audioBlock[i]);
+            nextSampleUs += kSamplePeriodUs;
         }
-        digitalWrite(kGateOutPin, midiEngine.getGate() ? HIGH : LOW);
+        digitalWrite(kGateOutPin, braidsEngine.getGate() ? HIGH : LOW);
     }
 }

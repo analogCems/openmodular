@@ -12,7 +12,7 @@ void DAC8551::begin() {
 }
 
 void DAC8551::writeRaw(uint16_t value) {
-    SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE1));
+    SPI.beginTransaction(SPISettings(8000000, MSBFIRST, SPI_MODE1));
     digitalWrite(kChipSelectPin, LOW);
     SPI.transfer(0x00);
     SPI.transfer(static_cast<uint8_t>(value >> 8));
