@@ -46,3 +46,4 @@ Mantén la separación estricta entre HAL (`src/hal`), motores (`src/engines`) y
 - Compilar en Windows con: `C:\Users\cesve\.platformio\penv\Scripts\platformio.exe run -e pico` (y `-e pico2` para validar portabilidad).
 - **Flujo Git:** experimentar y probar en ramas (`exp/...` o `feat/...`); fusionar a `main` únicamente cuando el código haya sido validado físicamente en la protoboard.
 - **MIDI USB (validado en protoboard, Class-Compliant `PicoMIDI`):** usar `<MIDIUSB.h>` nativo de `arduino-pico` junto con `-DNO_USB_SERIAL` en `build_flags` (evita el conflicto de descriptor compuesto `CDC+MIDI` en Windows) y esperar ~1500 ms antes de iniciar el tráfico de tiempo real.
+- **Motor Braids (validado en protoboard):** librerías `STMLIB` y `BRAIDS` (`poetaster/arduinoMI`) en punto fijo a 48 kHz sobre RP2040 (`-O2`, `200 MHz`), enviando bloques de 32 muestras al `DAC8551` a `8 MHz` SPI (salida centrada en `1.25 V`, requiere condensador de desacoplo DC en serie para audio).
