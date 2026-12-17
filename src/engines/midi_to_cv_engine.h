@@ -49,8 +49,8 @@ private:
     void removeNote(std::uint8_t note);
     void removeOldestNote();
     std::uint8_t topNote() const;
-    float targetSemitones() const;
-    std::uint16_t voltageToRaw(float volts) const;
+    std::int32_t targetSemitonesQ16() const;
+    std::uint16_t voltageToRaw(std::int32_t semitonesQ16) const;
     void updatePortamentoCoefficient();
 
     NoteEntry noteStack_[kMaxNotes]{};
@@ -58,16 +58,17 @@ private:
 
     float sampleRateHz_;
     float portamentoSeconds_;
-    float portamentoCoefficient_;
-    float pitchBendRangeSemitones_;
-    float pitchOffsetSemitones_;
-    float cvScaleCountsPerVolt_;
+    std::int32_t portamentoCoefficientQ16_;
+    std::int32_t pitchBendRangeSemitonesQ16_;
+    std::int32_t pitchOffsetSemitonesQ16_;
+    std::int32_t cvCountsPerSemitoneQ16_;
     std::int32_t cvOffsetCounts_;
     std::uint8_t midiChannel_;
 
-    float pitchBend_;
-    float targetSemitones_;
-    float currentSemitones_;
+    std::int32_t pitchBendQ16_;
+    std::int32_t targetSemitonesQ16_;
+    std::int32_t currentSemitonesQ16_;
+    std::int32_t lastBaseSemitonesQ16_;
     std::uint16_t cvRaw_;
     bool gate_;
 

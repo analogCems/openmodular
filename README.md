@@ -40,6 +40,25 @@ El canal MIDI es **Omni por defecto**. Para limitar el motor a un canal MIDI con
 
 ---
 
+## Selección estática del motor
+
+El firmware selecciona el motor en tiempo de compilación sin herencia virtual:
+
+- `#define ENGINE_BRAIDS` activa el síntesis Braids a `48 kHz` (predeterminado).
+- `#define ENGINE_MIDI_CV` activa `MidiToCvEngine` y ejecuta `processSample()` a `1 kHz`.
+- Activar los dos nombres produce un error de compilación.
+- Entornos preparados: `pico-midi-cv` y `pico2-midi-cv`.
+
+`MidiToCvEngine` parte de una salida CV con ganancia externa aproximada de **×2**:
+
+- Nota `36` corresponde a `0 V` antes del acondicionamiento externo.
+- La escala interna predeterminada es `13107 cuentas por voltio`, calculada sobre `VREF = 2.5 V`.
+- La conversión cuenta con redondeo al entero más cercano antes de limitar al rango `0–65535`.
+- `Pitch Bend` conserva su offset cuando ya no quedan notas activas.
+- CC `123` limpia notas activas y Gate sin ejecutar `init()` ni reiniciar pitch bend u otros parámetros.
+
+---
+
 ## Arquitectura de Software (Dual-Core)
 
 El firmware está escrito en **C++17** bajo PlatformIO (`arduino-pico`) separando estrictamente el hardware (`src/hal`), los algoritmos (`src/engines`) y la lógica de aplicación (`src/app`):

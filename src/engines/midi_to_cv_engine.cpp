@@ -1,12 +1,16 @@
 #include "midi_to_cv_engine.h"
 
+#include <cmath>
+#include <cstring>
+
 namespace openmodular {
 
 namespace {
 
-constexpr float kMinimumPortamentoSeconds = 0.0f;
-constexpr float kMinimumPitchBendRange = 0.0f;
+constexpr std::int32_t kFixedOne = 65536;
 constexpr std::uint16_t kCvRawMax = 65535;
+constexpr std::int32_t kCvDefaultCountsPerSemitoneFixed =
+    static_cast<std::int32_t>((13107.0f / 12.0f) * 65536.0f);
 
 float clamp(float value, float minimum, float maximum) {
     if (value < minimum) {
@@ -18,25 +22,6 @@ float clamp(float value, float minimum, float maximum) {
     return value;
 }
 
-float reciprocalApproximation(float value) {
-    if (value > 1.0e30f) {
-        return 0.0f;
-    }
-
-    float normalized = value;
-    float scale = 1.0f;
-    while (normalized >= 1.0f) {
-        normalized *= 0.5f;
-        scale *= 0.5f;
-    }
-
-    float reciprocal = 2.0f - normalized;
-    reciprocal *= 2.0f - normalized * reciprocal;
-    reciprocal *= 2.0f - normalized * reciprocal;
-    reciprocal *= 2.0f - normalized * reciprocal;
-    return reciprocal * scale;
-}
-
 } // namespace
 
 MidiToCvEngine::MidiToCvEngine()
@@ -44,15 +29,16 @@ MidiToCvEngine::MidiToCvEngine()
       noteCount_(0),
       sampleRateHz_(1000.0f),
       portamentoSeconds_(0.0f),
-      portamentoCoefficient_(1.0f),
-      pitchBendRangeSemitones_(2.0f),
-      pitchOffsetSemitones_(0.0f),
-      cvScaleCountsPerVolt_(13107.0f),
+      portamentoCoefficientQ16_(kFixedOne),
+      pitchBendRangeSemitonesQ16_(2 * kFixedOne),
+      pitchOffsetSemitonesQ16_(0),
+      cvCountsPerSemitoneQ16_(kCvDefaultCountsPerSemitoneFixed),
       cvOffsetCounts_(0),
       midiChannel_(0),
-      pitchBend_(0.0f),
-      targetSemitones_(0.0f),
-      currentSemitones_(0.0f),
+      pitchBendQ16_(0),
+      targetSemitonesQ16_(0),
+      currentSemitonesQ16_(0),
+      lastBaseSemitonesQ16_(0),
       cvRaw_(0),
       gate_(false),
       retriggerEnabled_(false),
@@ -74,13 +60,13 @@ MidiToCvEngine::MidiToCvEngine(
 
 void MidiToCvEngine::init() {
     noteCount_ = 0;
-    pitchBend_ = 0.0f;
-    targetSemitones_ = 0.0f;
-    currentSemitones_ = 0.0f;
+    pitchBendQ16_ = 0;
+    targetSemitonesQ16_ = 0;
+    currentSemitonesQ16_ = 0;
+    lastBaseSemitonesQ16_ = 0;
     cvRaw_ = 0;
     gate_ = false;
     retriggerRemainingSamples_ = 0;
-    updatePortamentoCoefficient();
 }
 
 bool MidiToCvEngine::acceptsChannel(std::uint8_t channel) const {
@@ -88,8 +74,8 @@ bool MidiToCvEngine::acceptsChannel(std::uint8_t channel) const {
 }
 
 void MidiToCvEngine::setMidiChannel(std::uint8_t channel) {
-    midiChannel_ = channel == 0 ? 0 : static_cast<std::uint8_t>(clamp(
-        static_cast<float>(channel), 1.0f, 16.0f));
+    midiChannel_ =
+        channel == 0 ? 0 : static_cast<std::uint8_t>(channel <= 16 ? channel : 16);
 }
 
 void MidiToCvEngine::setSampleRate(float sampleRateHz) {
@@ -100,34 +86,32 @@ void MidiToCvEngine::setSampleRate(float sampleRateHz) {
 }
 
 void MidiToCvEngine::setPortamentoSeconds(float seconds) {
-    portamentoSeconds_ = seconds > kMinimumPortamentoSeconds ? seconds : 0.0f;
+    portamentoSeconds_ = seconds > 0.0f ? seconds : 0.0f;
     updatePortamentoCoefficient();
 }
 
 void MidiToCvEngine::updatePortamentoCoefficient() {
-    if (portamentoSeconds_ <= kMinimumPortamentoSeconds) {
-        portamentoCoefficient_ = 1.0f;
+    if (portamentoSeconds_ <= 0.0f) {
+        portamentoCoefficientQ16_ = kFixedOne;
         return;
     }
 
     const float timeConstant = portamentoSeconds_ * sampleRateHz_;
-    if (timeConstant > 1.0e19f) {
-        portamentoCoefficient_ = 0.0f;
-        return;
-    }
-
-    const float numerator = 6.0f * timeConstant + 1.0f;
-    const float denominator =
-        6.0f * timeConstant * timeConstant +
-        4.0f * timeConstant + 1.0f;
-    const float coefficient =
-        numerator * reciprocalApproximation(denominator);
-    portamentoCoefficient_ = coefficient > 1.0f ? 1.0f : coefficient;
+    const float coefficient = std::exp(-1.0f / timeConstant);
+    const float clampedCoefficient =
+        coefficient > 1.0f ? 1.0f : coefficient;
+    portamentoCoefficientQ16_ =
+        static_cast<std::int32_t>(clamp(
+            clampedCoefficient * kFixedOne, 0.0f,
+            static_cast<float>(kFixedOne)));
 }
 
 void MidiToCvEngine::setPitchBendRangeSemitones(float semitones) {
-    pitchBendRangeSemitones_ =
-        semitones > kMinimumPitchBendRange ? semitones : 0.0f;
+    if (semitones < 0.0f) {
+        semitones = 0.0f;
+    }
+    pitchBendRangeSemitonesQ16_ =
+        static_cast<std::int32_t>(semitones * kFixedOne);
 }
 
 void MidiToCvEngine::setRetriggerEnabled(bool enabled) {
@@ -139,15 +123,17 @@ void MidiToCvEngine::setRetriggerDurationMilliseconds(float milliseconds) {
         retriggerDurationSamples_ = 1;
         return;
     }
-
-    const float samples =
-        milliseconds * 0.001f * sampleRateHz_;
+    const float samples = milliseconds * 0.001f * sampleRateHz_;
     retriggerDurationSamples_ = static_cast<std::uint32_t>(clamp(
         samples, 1.0f, 4294967295.0f));
 }
 
 void MidiToCvEngine::setCvScaleCountsPerVolt(float countsPerVolt) {
-    cvScaleCountsPerVolt_ = countsPerVolt;
+    if (countsPerVolt < 0.0f) {
+        countsPerVolt = 0.0f;
+    }
+    cvCountsPerSemitoneQ16_ =
+        static_cast<std::int32_t>((countsPerVolt / 12.0f) * kFixedOne);
 }
 
 void MidiToCvEngine::setCvOffsetCounts(std::int32_t offsetCounts) {
@@ -155,14 +141,14 @@ void MidiToCvEngine::setCvOffsetCounts(std::int32_t offsetCounts) {
 }
 
 void MidiToCvEngine::setPitchOffsetSemitones(float semitones) {
-    pitchOffsetSemitones_ = semitones;
+    pitchOffsetSemitonesQ16_ =
+        static_cast<std::int32_t>(semitones * kFixedOne);
 }
 
 void MidiToCvEngine::removeOldestNote() {
     if (noteCount_ == 0) {
         return;
     }
-
     for (std::uint8_t i = 1; i < noteCount_; ++i) {
         noteStack_[i - 1] = noteStack_[i];
     }
@@ -173,7 +159,6 @@ void MidiToCvEngine::addNote(std::uint8_t note, std::uint8_t velocity) {
     if (noteCount_ == kMaxNotes) {
         removeOldestNote();
     }
-
     noteStack_[noteCount_] = {note, velocity};
     ++noteCount_;
 }
@@ -191,10 +176,7 @@ void MidiToCvEngine::removeNote(std::uint8_t note) {
 }
 
 std::uint8_t MidiToCvEngine::topNote() const {
-    if (noteCount_ == 0) {
-        return 0;
-    }
-    return noteStack_[noteCount_ - 1].note;
+    return noteCount_ == 0 ? 0 : noteStack_[noteCount_ - 1].note;
 }
 
 void MidiToCvEngine::noteOn(std::uint8_t note, std::uint8_t velocity) {
@@ -204,13 +186,11 @@ void MidiToCvEngine::noteOn(std::uint8_t note, std::uint8_t velocity) {
 
     gate_ = true;
     retriggerRemainingSamples_ = 0;
-
     if (retriggerEnabled_ && wasGateHigh) {
         retriggerRemainingSamples_ = retriggerDurationSamples_;
         gate_ = false;
     }
-
-    targetSemitones_ = targetSemitones();
+    targetSemitonesQ16_ = targetSemitonesQ16();
 }
 
 void MidiToCvEngine::noteOff(std::uint8_t note) {
@@ -218,25 +198,45 @@ void MidiToCvEngine::noteOff(std::uint8_t note) {
     if (noteCount_ == 0) {
         gate_ = false;
         retriggerRemainingSamples_ = 0;
+        targetSemitonesQ16_ = lastBaseSemitonesQ16_ +
+            pitchOffsetSemitonesQ16_ + pitchBendQ16_;
     } else {
-        targetSemitones_ = targetSemitones();
+        targetSemitonesQ16_ = targetSemitonesQ16();
     }
 }
 
-float MidiToCvEngine::targetSemitones() const {
+std::int32_t MidiToCvEngine::targetSemitonesQ16() const {
+    std::int32_t baseSemitonesQ16;
     if (noteCount_ == 0) {
-        return currentSemitones_;
+        baseSemitonesQ16 = lastBaseSemitonesQ16_;
+    } else {
+        const std::int32_t noteSemitones =
+            static_cast<std::int32_t>(topNote()) - 36;
+        baseSemitonesQ16 = noteSemitones * kFixedOne;
     }
-
-    const float noteSemitones =
-        static_cast<float>(topNote()) - 36.0f;
-    return noteSemitones + pitchOffsetSemitones_ + pitchBend_;
+    return baseSemitonesQ16 +
+        pitchOffsetSemitonesQ16_ + pitchBendQ16_;
 }
 
-std::uint16_t MidiToCvEngine::voltageToRaw(float volts) const {
-    float code = volts * cvScaleCountsPerVolt_ +
-        static_cast<float>(cvOffsetCounts_);
-    code = clamp(code, 0.0f, static_cast<float>(kCvRawMax));
+std::uint16_t MidiToCvEngine::voltageToRaw(
+    std::int32_t semitonesQ16) const {
+    const std::int64_t codeNumerator =
+        static_cast<std::int64_t>(semitonesQ16) *
+        cvCountsPerSemitoneQ16_;
+    constexpr std::int64_t kFixedSquare =
+        static_cast<std::int64_t>(kFixedOne) * kFixedOne;
+    std::int64_t code =
+        (codeNumerator >= 0
+            ? codeNumerator + (kFixedSquare / 2)
+            : codeNumerator - (kFixedSquare / 2)) /
+        kFixedSquare +
+        cvOffsetCounts_;
+    if (code < 0) {
+        code = 0;
+    }
+    if (code > kCvRawMax) {
+        code = kCvRawMax;
+    }
     return static_cast<std::uint16_t>(code);
 }
 
@@ -251,17 +251,17 @@ float MidiToCvEngine::processSample(float input) {
         }
     }
 
-    targetSemitones_ = targetSemitones();
-
+    targetSemitonesQ16_ = targetSemitonesQ16();
     if (portamentoSeconds_ <= 0.0f) {
-        currentSemitones_ = targetSemitones_;
+        currentSemitonesQ16_ = targetSemitonesQ16_;
     } else {
-        currentSemitones_ +=
-            (targetSemitones_ - currentSemitones_) * portamentoCoefficient_;
+        const std::int64_t difference =
+            targetSemitonesQ16_ - currentSemitonesQ16_;
+        currentSemitonesQ16_ += static_cast<std::int32_t>(
+            (difference * portamentoCoefficientQ16_) / kFixedOne);
     }
 
-    const float volts = currentSemitones_ * 0.083333336f;
-    cvRaw_ = voltageToRaw(volts);
+    cvRaw_ = voltageToRaw(currentSemitonesQ16_);
     return static_cast<float>(cvRaw_) * 0.000015259022f;
 }
 
@@ -278,6 +278,9 @@ void MidiToCvEngine::onMidiMessage(
 
     if (message == 0x90 && data2 != 0) {
         noteOn(data1 & 0x7F, data2 & 0x7F);
+        lastBaseSemitonesQ16_ =
+            static_cast<std::int32_t>(topNote()) * kFixedOne -
+            36 * kFixedOne;
     } else if (message == 0x80 ||
                (message == 0x90 && data2 == 0)) {
         noteOff(data1 & 0x7F);
@@ -285,13 +288,21 @@ void MidiToCvEngine::onMidiMessage(
         const std::uint32_t bend =
             (static_cast<std::uint32_t>(data2 & 0x7F) << 7) |
             (data1 & 0x7F);
-        const float normalized =
-            static_cast<float>(bend) * 0.00012207031f - 1.0f;
-        pitchBend_ = normalized * pitchBendRangeSemitones_;
-        targetSemitones_ = targetSemitones();
+        const std::int32_t centeredBend =
+            static_cast<std::int32_t>(bend) - 8192;
+        pitchBendQ16_ =
+            static_cast<std::int32_t>(
+                static_cast<std::int64_t>(centeredBend) *
+                pitchBendRangeSemitonesQ16_ / 8192);
+        targetSemitonesQ16_ = targetSemitonesQ16();
     } else if (message == 0xB0 &&
                (data1 & 0x7F) == 123) {
-        init();
+        std::memset(noteStack_, 0, sizeof(noteStack_));
+        noteCount_ = 0;
+        gate_ = false;
+        retriggerRemainingSamples_ = 0;
+        targetSemitonesQ16_ = lastBaseSemitonesQ16_ +
+            pitchOffsetSemitonesQ16_ + pitchBendQ16_;
     }
 }
 
