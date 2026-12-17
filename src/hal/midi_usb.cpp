@@ -31,6 +31,7 @@ bool MidiUsb::enqueue(const MidiUsbMessage& message) {
     const std::size_t tail = tail_;
     __dmb();
     if (nextHead == tail) {
+        droppedCount_ = droppedCount_ + 1;
         return false;
     }
 
@@ -52,6 +53,11 @@ bool MidiUsb::readMessage(MidiUsbMessage& message) {
     __dmb();
     tail_ = (tail + 1) & kQueueMask;
     return true;
+}
+
+std::uint32_t MidiUsb::getDroppedCount() const {
+    __dmb();
+    return droppedCount_;
 }
 
 } // namespace openmodular

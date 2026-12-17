@@ -25,14 +25,18 @@ std::uint8_t MidiUart::dataLength(std::uint8_t status) {
 }
 
 void MidiUart::processByte(std::uint8_t byte) {
-    if (byte >= 0xF8) {
-        return;
+    if (inSysEx_) {
+        if (byte >= 0x80) {
+            inSysEx_ = false;
+            if (byte == 0xF7) {
+                return;
+            }
+        } else {
+            return;
+        }
     }
 
-    if (inSysEx_) {
-        if (byte == 0xF7) {
-            inSysEx_ = false;
-        }
+    if (byte >= 0xF8) {
         return;
     }
 
@@ -94,6 +98,7 @@ bool MidiUart::enqueue(const MidiUartMessage& message) {
     const std::size_t tail = tail_;
     __dmb();
     if (nextHead == tail) {
+        droppedCount_ = droppedCount_ + 1;
         return false;
     }
 
@@ -115,6 +120,11 @@ bool MidiUart::readMessage(MidiUartMessage& message) {
     __dmb();
     tail_ = (tail + 1) & kQueueMask;
     return true;
+}
+
+std::uint32_t MidiUart::getDroppedCount() const {
+    __dmb();
+    return droppedCount_;
 }
 
 } // namespace openmodular

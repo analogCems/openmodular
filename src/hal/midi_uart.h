@@ -16,9 +16,10 @@ public:
     void begin();
     void poll();
     bool readMessage(MidiUartMessage& message);
+    std::uint32_t getDroppedCount() const;
 
 private:
-    static constexpr std::size_t kQueueSize = 32;
+    static constexpr std::size_t kQueueSize = 128;
     static constexpr std::size_t kQueueMask = kQueueSize - 1;
     static_assert((kQueueSize & (kQueueSize - 1)) == 0,
                   "MIDI queue size must be a power of two");
@@ -30,6 +31,7 @@ private:
     MidiUartMessage queue_[kQueueSize]{};
     volatile std::size_t head_ = 0;
     volatile std::size_t tail_ = 0;
+    volatile std::uint32_t droppedCount_ = 0;
 
     std::uint8_t runningStatus_ = 0;
     std::uint8_t currentStatus_ = 0;
