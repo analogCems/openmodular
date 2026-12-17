@@ -86,10 +86,20 @@ El firmware está escrito en **C++17** bajo PlatformIO (`arduino-pico`) separand
 1. Clonar el repositorio e instalar **PlatformIO** en VS Code.
 2. Compilar para **Raspberry Pi Pico (`RP2040`)**:
    ```bash
-   pio run -e pico
+   & "$env:USERPROFILE\.platformio\penv\Scripts\platformio.exe" run -e pico
    ```
-   *(O para **Pico 2 (`RP2350`)**: `pio run -e pico2`)*.
+   *(O para **Pico 2 (`RP2350`)**: `& "$env:USERPROFILE\.platformio\penv\Scripts\platformio.exe" run -e pico2`)*.
 3. Mantener presionado **BOOTSEL** al conectar la placa por USB y copiar `.pio/build/pico/firmware.uf2` en la unidad `RPI-RP2`.
+
+---
+
+## Pendientes de hardware
+
+- Añadir filtro RC o RC/antialiasing después del DAC8551 si hace falta medir la salida sin ruido digital.
+- Acondicionar `GATE_OUT` de `3.3 V` a la tensión de gate del rack.
+- Añadir etapa externa de ganancia aproximada `×2` para el rango MIDI/CV documentado.
+- Añadir etapa bipolar `±5 V` y calibración multipunto antes de declarar nivel Eurorack final.
+- Verificar el condensador DC de desacople para salida Braids de audio.
 
 ---
 
@@ -97,3 +107,4 @@ El firmware está escrito en **C++17** bajo PlatformIO (`arduino-pico`) separand
 
 - Algoritmos DSP basados en los ports de **Mutable Instruments** (*Braids* / `stmlib`) de [poetaster/arduinoMI](https://github.com/poetaster/arduinoMI) (Licencia MIT).
 - Inspiración de arquitectura híbrida y salida bipolar en *Ornament & Crime*.
+- Este proyecto está distribuido bajo licencia MIT. Los ports `STMLIB` y `BRAIDS` usados por `poetaster/arduinoMI` también son MIT; no se incorpora código GPL.

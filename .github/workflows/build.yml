@@ -1,0 +1,20 @@
+name: PlatformIO build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+      - name: Build pico
+        run: pio run -e pico
+      - name: Build pico2
+        run: pio run -e pico2

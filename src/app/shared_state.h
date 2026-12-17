@@ -1,9 +1,10 @@
 #pragma once
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+
+#include <hardware/sync.h>
 
 namespace openmodular {
 
@@ -21,30 +22,39 @@ struct SynthParams {
 
 class SharedState {
 public:
-    std::atomic<std::uint32_t> cutoffHzBits{floatToBits(1000.0f)};
-    std::atomic<std::uint32_t> resonanceBits{floatToBits(0.707f)};
-    std::atomic<std::uint32_t> pitchBits{floatToBits(0.0f)};
+    volatile std::uint32_t cutoffHzBits{floatToBits(1000.0f)};
+    volatile std::uint32_t resonanceBits{floatToBits(0.707f)};
+    volatile std::uint32_t pitchBits{floatToBits(0.0f)};
 
-    std::atomic<std::uint32_t> cvIn{0};
-    std::atomic<std::uint32_t> potA{0};
-    std::atomic<std::uint32_t> potB{0};
-    std::atomic<std::uint32_t> gateIn{0};
-    std::atomic<std::uint32_t> gateOut{0};
+    volatile std::uint32_t cvIn{0};
+    volatile std::uint32_t potA{0};
+    volatile std::uint32_t potB{0};
+    volatile std::uint32_t gateIn{0};
+    volatile std::uint32_t gateOut{0};
 
     void setParams(const SynthParams& params) {
-        cutoffHzBits.store(floatToBits(params.cutoffHz), std::memory_order_relaxed);
-        resonanceBits.store(floatToBits(params.resonance), std::memory_order_relaxed);
-        pitchBits.store(floatToBits(params.pitch), std::memory_order_relaxed);
+        cutoffHzBits = floatToBits(params.cutoffHz);
+        __dmb();
+        resonanceBits = floatToBits(params.resonance);
+        __dmb();
+        pitchBits = floatToBits(params.pitch);
+        __dmb();
     }
 
     SynthParams getParams() const {
         return SynthParams(
-            bitsToFloat(cutoffHzBits.load(std::memory_order_relaxed)),
-            bitsToFloat(resonanceBits.load(std::memory_order_relaxed)),
-            bitsToFloat(pitchBits.load(std::memory_order_relaxed)));
+            bitsToFloat(readVolatile(cutoffHzBits)),
+            bitsToFloat(readVolatile(resonanceBits)),
+            bitsToFloat(readVolatile(pitchBits)));
     }
 
 private:
+    static std::uint32_t readVolatile(const volatile std::uint32_t& value) {
+        const std::uint32_t result = value;
+        __dmb();
+        return result;
+    }
+
     static std::uint32_t floatToBits(float value) {
         std::uint32_t bits = 0;
         static_assert(sizeof(value) == sizeof(bits), "float and uint32_t sizes must match");
