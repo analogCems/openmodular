@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 #include "quantizer.h"
@@ -10,7 +11,16 @@ class TuringQuantizerEngine {
 public:
     explicit TuringQuantizerEngine(std::uint32_t seed = 0x6D2B79F5u);
 
+    void init(
+        float countsPerVolt,
+        std::uint8_t probability,
+        std::uint8_t length,
+        std::size_t scaleIndex);
     void clockTick(bool high);
+    void onMidiMessage(
+        std::uint8_t status,
+        std::uint8_t data1,
+        std::uint8_t data2);
     void setLength(std::uint8_t steps);
     void setProbability(std::uint8_t percent);
     void setGateDensity(std::uint8_t percent);
@@ -25,6 +35,7 @@ public:
     std::uint16_t getRegister() const;
     int getOutputSemitone() const;
     std::uint16_t getOutputDacRaw() const;
+    std::uint16_t getCvRaw() const;
     bool getGate() const;
     Quantizer& getQuantizer();
     const Quantizer& getQuantizer() const;

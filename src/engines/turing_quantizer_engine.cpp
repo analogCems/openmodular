@@ -30,6 +30,21 @@ TuringQuantizerEngine::TuringQuantizerEngine(std::uint32_t seed)
     updateOutput();
 }
 
+void TuringQuantizerEngine::init(
+    float countsPerVolt,
+    std::uint8_t probability,
+    std::uint8_t length,
+    std::size_t scaleIndex) {
+    quantizer_.setCountsPerVolt(countsPerVolt);
+    quantizer_.setOffsetCounts(0);
+    quantizer_.setRootNote(0);
+    quantizer_.setScaleIndex(scaleIndex);
+    setProbability(probability);
+    setLength(length);
+    previousClockHigh_ = false;
+    gate_ = false;
+}
+
 void TuringQuantizerEngine::clockTick(bool high) {
     const bool risingEdge = high && !previousClockHigh_;
     previousClockHigh_ = high;
@@ -66,6 +81,15 @@ void TuringQuantizerEngine::clockTick(bool high) {
     gate_ = gateDensity_ == 100 ||
         (gateDensity_ != 0 && nextRandom() % 100u < gateDensity_);
     updateOutput();
+}
+
+void TuringQuantizerEngine::onMidiMessage(
+    std::uint8_t status,
+    std::uint8_t data1,
+    std::uint8_t data2) {
+    if ((status & 0xF0) == 0xB0) {
+        onMidiControlChange(data1, data2);
+    }
 }
 
 void TuringQuantizerEngine::setLength(std::uint8_t steps) {
@@ -168,6 +192,10 @@ int TuringQuantizerEngine::getOutputSemitone() const {
 
 std::uint16_t TuringQuantizerEngine::getOutputDacRaw() const {
     return quantizer_.semitoneToDacRaw(outputSemitone_);
+}
+
+std::uint16_t TuringQuantizerEngine::getCvRaw() const {
+    return getOutputDacRaw();
 }
 
 bool TuringQuantizerEngine::getGate() const {
