@@ -13,7 +13,7 @@ void MidiUsb::poll() {
     while (MidiUSB.available() > 0) {
         const midiEventPacket_t packet = MidiUSB.read();
         const std::uint8_t type = packet.byte1 & 0xF0;
-        if (type != 0x80 && type != 0x90 && type != 0xE0) {
+        if (type != 0x80 && type != 0x90 && type != 0xB0 && type != 0xE0) {
             continue;
         }
 

@@ -56,5 +56,5 @@ El firmware está escrito en **C++17** bajo PlatformIO (`arduino-pico`) separand
 
 ## Créditos y Referencias
 
-- Algoritmos DSP basados en los ports de **Mutable Instruments** (*Braids* / `stmlib`) de [poetaster/arduinoMI](https://github.com) (Licencia MIT).
+- Algoritmos DSP basados en los ports de **Mutable Instruments** (*Braids* / `stmlib`) de [poetaster/arduinoMI](https://github.com/poetaster/arduinoMI) (Licencia MIT).
 - Inspiración de arquitectura híbrida y salida bipolar en *Ornament & Crime*.

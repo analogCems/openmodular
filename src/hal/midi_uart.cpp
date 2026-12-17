@@ -74,7 +74,7 @@ void MidiUart::processByte(std::uint8_t byte) {
     }
 
     const std::uint8_t type = currentStatus_ & 0xF0;
-    if (type == 0x80 || type == 0x90 || type == 0xE0) {
+    if (type == 0x80 || type == 0x90 || type == 0xB0 || type == 0xE0) {
         enqueue({currentStatus_, firstDataByte_, secondDataByte_});
     }
 

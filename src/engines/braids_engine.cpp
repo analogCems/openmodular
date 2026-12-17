@@ -14,10 +14,14 @@ constexpr std::uint16_t kPcmSilence = 32768;
 void BraidsEngine::init(float sampleRate) {
     std::memset(&oscillator_, 0, sizeof(oscillator_));
     oscillator_.Init(sampleRate);
-    oscillator_.set_pitch(static_cast<std::int16_t>(pitch_));
-    oscillator_.set_parameters(timbre_, color_);
+    sampleRateHz_ = static_cast<std::uint32_t>(sampleRate);
+    updateEnvelopeDecayRate();
     oscillator_.set_shape(static_cast<braids::MacroOscillatorShape>(shape_));
+    envelopeLevel_ = 0;
+    envelopeDecayRemainderQ16_ = 0;
     initialized_ = true;
+    updatePitch();
+    updateParameters();
     std::memset(activeNotes_, 0, sizeof(activeNotes_));
     activeNoteCount_ = 0;
     gate_ = false;
@@ -33,7 +37,7 @@ void BraidsEngine::setShape(std::uint8_t shape) {
     }
 }
 
-std::int16_t BraidsEngine::clampParameter(std::int16_t value) {
+std::int16_t BraidsEngine::clampParameter(std::int32_t value) {
     if (value < 0) {
         return 0;
     }
@@ -43,18 +47,55 @@ std::int16_t BraidsEngine::clampParameter(std::int16_t value) {
     return value;
 }
 
+void BraidsEngine::updatePitch() {
+    if (initialized_) {
+        const std::int32_t pitch =
+            static_cast<std::int32_t>(pitch_) +
+            static_cast<std::int32_t>(octaveTranspose_) * 12 * 128 +
+            pitchBend_;
+        oscillator_.set_pitch(static_cast<std::int16_t>(pitch));
+    }
+}
+
+void BraidsEngine::updateParameters() {
+    if (initialized_) {
+        const std::int32_t timbreModulation =
+            static_cast<std::int32_t>(timbreModulation_) * envelopeLevel_ /
+            32767;
+        const std::int32_t colorModulation =
+            static_cast<std::int32_t>(colorModulation_) * envelopeLevel_ /
+            32767;
+        oscillator_.set_parameters(
+            clampParameter(static_cast<std::int32_t>(timbre_) +
+                           timbreModulation),
+            clampParameter(static_cast<std::int32_t>(color_) +
+                           colorModulation));
+    }
+}
+
+void BraidsEngine::updateEnvelopeDecayRate() {
+    if (sampleRateHz_ == 0) {
+        envelopeDecayRateQ16_ = 0;
+        return;
+    }
+
+    const std::uint32_t durationMs =
+        50U + static_cast<std::uint32_t>(envelopeDecay_) * 100U;
+    const std::uint64_t durationSamples =
+        static_cast<std::uint64_t>(sampleRateHz_) * durationMs / 1000U;
+    envelopeDecayRateQ16_ = static_cast<std::uint32_t>(
+        (static_cast<std::uint64_t>(32767U) << 16) /
+        (durationSamples == 0 ? 1 : durationSamples));
+}
+
 void BraidsEngine::setTimbre(std::int16_t timbre) {
     timbre_ = clampParameter(timbre);
-    if (initialized_) {
-        oscillator_.set_parameters(timbre_, color_);
-    }
+    updateParameters();
 }
 
 void BraidsEngine::setColor(std::int16_t color) {
     color_ = clampParameter(color);
-    if (initialized_) {
-        oscillator_.set_parameters(timbre_, color_);
-    }
+    updateParameters();
 }
 
 void BraidsEngine::onMidiMessage(
@@ -64,13 +105,16 @@ void BraidsEngine::onMidiMessage(
     const std::uint8_t message = status & 0xF0;
     if (message == 0x90 && data2 != 0) {
         const std::uint8_t note = data1 & 0x7F;
-        pitch_ = static_cast<std::uint16_t>(note) << 7;
+        pitch_ = static_cast<std::int16_t>(note) << 7;
         if (activeNotes_[note] == 0) {
             activeNotes_[note] = 1;
             ++activeNoteCount_;
         }
         if (initialized_) {
-            oscillator_.set_pitch(static_cast<std::int16_t>(pitch_));
+            updatePitch();
+            envelopeLevel_ = 32767;
+            envelopeDecayRemainderQ16_ = 0;
+            updateParameters();
             oscillator_.Strike();
         }
         gate_ = activeNoteCount_ > 0;
@@ -81,10 +125,62 @@ void BraidsEngine::onMidiMessage(
             --activeNoteCount_;
         }
         gate_ = activeNoteCount_ > 0;
-    } else if (message == 0xB0 && (data1 & 0x7F) == 123) {
-        std::memset(activeNotes_, 0, sizeof(activeNotes_));
-        activeNoteCount_ = 0;
-        gate_ = false;
+    } else if (message == 0xE0) {
+        const std::uint16_t bend =
+            (static_cast<std::uint16_t>(data2 & 0x7F) << 7) |
+            (data1 & 0x7F);
+        const std::int32_t centeredBend =
+            static_cast<std::int32_t>(bend) - 8192;
+        pitchBend_ = static_cast<std::int16_t>(
+            centeredBend < 0
+                ? centeredBend * 256 / 8192
+                : centeredBend * 256 / 8191);
+        updatePitch();
+    } else if (message == 0xB0) {
+        switch (data1 & 0x7F) {
+        case 0x07:
+            setShape(static_cast<std::uint8_t>(
+                (static_cast<std::uint16_t>(data2 & 0x7F) * 47U) >> 7));
+            break;
+        case 0x08:
+            setTimbre(static_cast<std::int16_t>(data2 & 0x7F) << 8);
+            break;
+        case 0x09:
+            setColor(static_cast<std::int16_t>(data2 & 0x7F) << 8);
+            break;
+        case 0x0A:
+            envelopeDecay_ = (data2 & 0x7F) >> 3;
+            updateEnvelopeDecayRate();
+            break;
+        case 0x0B:
+            timbreModulation_ = static_cast<std::int16_t>(
+                static_cast<std::uint32_t>(data2 & 0x7F) * 32767U / 127U);
+            updateParameters();
+            break;
+        case 0x0C:
+            colorModulation_ = static_cast<std::int16_t>(
+                static_cast<std::uint32_t>(data2 & 0x7F) * 32767U / 127U);
+            updateParameters();
+            break;
+        case 0x0D: {
+            const std::uint8_t value = data2 & 0x7F;
+            octaveTranspose_ =
+                value <= 25 ? -24
+                : value <= 50 ? -12
+                : value <= 76 ? 0
+                : value <= 101 ? 12
+                               : 24;
+            updatePitch();
+            break;
+        }
+        case 123:
+            std::memset(activeNotes_, 0, sizeof(activeNotes_));
+            activeNoteCount_ = 0;
+            gate_ = false;
+            break;
+        default:
+            break;
+        }
     }
 }
 
@@ -112,6 +208,23 @@ void BraidsEngine::renderBlock(
                 static_cast<std::int32_t>(sampleBuffer[i]) + 32768);
         }
         rendered += chunkSize;
+    }
+
+    if (envelopeLevel_ != 0) {
+        const std::uint64_t decayQ16 =
+            static_cast<std::uint64_t>(envelopeDecayRateQ16_) * size +
+            envelopeDecayRemainderQ16_;
+        const std::uint32_t decay =
+            static_cast<std::uint32_t>(decayQ16 >> 16);
+        envelopeDecayRemainderQ16_ =
+            static_cast<std::uint32_t>(decayQ16 & 0xFFFFU);
+        if (decay >= envelopeLevel_) {
+            envelopeLevel_ = 0;
+            envelopeDecayRemainderQ16_ = 0;
+        } else {
+            envelopeLevel_ -= static_cast<std::uint16_t>(decay);
+        }
+        updateParameters();
     }
 }
 

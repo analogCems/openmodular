@@ -21,13 +21,25 @@ public:
     bool getGate() const;
 
 private:
-    static std::int16_t clampParameter(std::int16_t value);
+    static std::int16_t clampParameter(std::int32_t value);
+    void updatePitch();
+    void updateParameters();
+    void updateEnvelopeDecayRate();
 
     braids::MacroOscillator oscillator_;
-    std::uint16_t pitch_ = 60U << 7;
+    std::int16_t pitch_ = 60 << 7;
     std::uint8_t shape_ = braids::MACRO_OSC_SHAPE_CSAW;
     std::int16_t timbre_ = 0;
     std::int16_t color_ = 0;
+    std::int16_t timbreModulation_ = 0;
+    std::int16_t colorModulation_ = 0;
+    std::int16_t pitchBend_ = 0;
+    std::int8_t octaveTranspose_ = 0;
+    std::uint16_t envelopeLevel_ = 0;
+    std::uint8_t envelopeDecay_ = 8;
+    std::uint32_t sampleRateHz_ = 0;
+    std::uint32_t envelopeDecayRateQ16_ = 0;
+    std::uint32_t envelopeDecayRemainderQ16_ = 0;
     std::uint8_t activeNotes_[128]{};
     std::uint8_t activeNoteCount_ = 0;
     bool initialized_ = false;
