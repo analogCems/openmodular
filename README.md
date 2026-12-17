@@ -14,9 +14,29 @@
   - `MidiToCvEngine`: Conversión MIDI a voltaje (`1V/Oct`) + salida `Gate Out`.
   - `BraidsEngine`: Port en punto fijo a `48 kHz` de los 47 algoritmos de Mutable Instruments *Braids*.
 - [x] **Portabilidad:** Compilación verificada para `pico` (`RP2040` @ 200 MHz) y `pico2` (`RP2350`).
-- [ ] **Control en vivo de Braids:** Selección de algoritmos (`0–46`), `Timbre` y `Color` vía MIDI CC / potenciómetros / botones.
+- [x] **Control en vivo de Braids:** Selección de algoritmos (`0–46`), `Timbre` y `Color` mediante MIDI CC dedicados.
 - [ ] **Interfaz de usuario:** Pantalla OLED `128×64` (`SSD1306`) + Encoder rotatorio.
 - [ ] **Hardware PCB definitivo:** Etapa analógica bipolar `±5 V` (`DAC8552` + `MCP3202`) y bloques analógicos (`VCO`, `VCF`, `ADSR`, `VCA`) con jacks normalizados.
+
+---
+
+## MIDI CC de Braids
+
+El motor Braids usa CC no estándar para evitar conflictos con controles estándar de volumen y pan:
+
+| CC | Control |
+| :---: | :--- |
+| `20` | Forma / algoritmo (`0–46`) |
+| `21` | Timbre (`0–32767`) |
+| `22` | Color (`0–32767`) |
+| `23` | Decaimiento del envolvente |
+| `24` | Modulación de Timbre |
+| `25` | Modulación de Color |
+| `26` | Transposición de octava |
+| `120` | All Sound Off: limpia notas, Gate y envolvente sin cambiar pitch bend ni parámetros |
+| `123` | All Notes Off: limpia solo las notas activas y Gate |
+
+El canal MIDI es **Omni por defecto**. Para limitar el motor a un canal MIDI concreto se puede configurar con `BraidsEngine::setMidiChannel(1..16)`; `0` conserva Omni.
 
 ---
 

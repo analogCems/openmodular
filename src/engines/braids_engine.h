@@ -7,12 +7,25 @@
 
 namespace openmodular {
 
+struct BraidsMidiCc {
+    static constexpr std::uint8_t kShape = 20;
+    static constexpr std::uint8_t kTimbre = 21;
+    static constexpr std::uint8_t kColor = 22;
+    static constexpr std::uint8_t kEnvelopeDecay = 23;
+    static constexpr std::uint8_t kTimbreModulation = 24;
+    static constexpr std::uint8_t kColorModulation = 25;
+    static constexpr std::uint8_t kOctaveTranspose = 26;
+    static constexpr std::uint8_t kAllSoundOff = 120;
+    static constexpr std::uint8_t kAllNotesOff = 123;
+};
+
 class BraidsEngine {
 public:
     void init(float sampleRate);
     void setShape(std::uint8_t shape);
     void setTimbre(std::int16_t timbre);
     void setColor(std::int16_t color);
+    void setMidiChannel(std::uint8_t channel);
     void onMidiMessage(
         std::uint8_t status,
         std::uint8_t data1,
@@ -24,6 +37,9 @@ public:
 
 private:
     static std::int16_t clampParameter(std::int32_t value);
+    bool acceptsChannel(std::uint8_t channel) const;
+    void clearActiveNotes();
+    void clearSound();
     void updatePitch();
     void updateParameters();
     void updateEnvelopeDecayRate();
@@ -46,6 +62,7 @@ private:
     std::uint8_t activeNoteCount_ = 0;
     bool initialized_ = false;
     bool gate_ = false;
+    std::uint8_t midiChannel_ = 0;
     std::uint32_t lastRenderTimeUs_ = 0;
     std::uint32_t maxRenderTimeUs_[48]{};
 };

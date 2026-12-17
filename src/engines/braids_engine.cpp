@@ -101,11 +101,39 @@ void BraidsEngine::setColor(std::int16_t color) {
     updateParameters();
 }
 
+void BraidsEngine::setMidiChannel(std::uint8_t channel) {
+    midiChannel_ =
+        channel == 0 ? 0 : static_cast<std::uint8_t>(channel <= 16 ? channel : 16);
+}
+
+bool BraidsEngine::acceptsChannel(std::uint8_t channel) const {
+    return midiChannel_ == 0 || midiChannel_ == channel;
+}
+
+void BraidsEngine::clearActiveNotes() {
+    std::memset(activeNotes_, 0, sizeof(activeNotes_));
+    activeNoteCount_ = 0;
+    gate_ = false;
+}
+
+void BraidsEngine::clearSound() {
+    clearActiveNotes();
+    envelopeLevel_ = 0;
+    envelopeDecayRemainderQ16_ = 0;
+    updateParameters();
+}
+
 void BraidsEngine::onMidiMessage(
     std::uint8_t status,
     std::uint8_t data1,
     std::uint8_t data2) {
     const std::uint8_t message = status & 0xF0;
+    const std::uint8_t channel = (status & 0x0F) + 1;
+
+    if (!acceptsChannel(channel)) {
+        return;
+    }
+
     if (message == 0x90 && data2 != 0) {
         const std::uint8_t note = data1 & 0x7F;
         pitch_ = static_cast<std::int16_t>(note) << 7;
@@ -141,31 +169,33 @@ void BraidsEngine::onMidiMessage(
         updatePitch();
     } else if (message == 0xB0) {
         switch (data1 & 0x7F) {
-        case 0x07:
+        case BraidsMidiCc::kShape:
             setShape(static_cast<std::uint8_t>(
                 (static_cast<std::uint16_t>(data2 & 0x7F) * 47U) >> 7));
             break;
-        case 0x08:
-            setTimbre(static_cast<std::int16_t>(data2 & 0x7F) << 8);
+        case BraidsMidiCc::kTimbre:
+            setTimbre(static_cast<std::int16_t>(
+                static_cast<std::uint32_t>(data2 & 0x7F) * 32767U / 127U));
             break;
-        case 0x09:
-            setColor(static_cast<std::int16_t>(data2 & 0x7F) << 8);
+        case BraidsMidiCc::kColor:
+            setColor(static_cast<std::int16_t>(
+                static_cast<std::uint32_t>(data2 & 0x7F) * 32767U / 127U));
             break;
-        case 0x0A:
+        case BraidsMidiCc::kEnvelopeDecay:
             envelopeDecay_ = (data2 & 0x7F) >> 3;
             updateEnvelopeDecayRate();
             break;
-        case 0x0B:
+        case BraidsMidiCc::kTimbreModulation:
             timbreModulation_ = static_cast<std::int16_t>(
                 static_cast<std::uint32_t>(data2 & 0x7F) * 32767U / 127U);
             updateParameters();
             break;
-        case 0x0C:
+        case BraidsMidiCc::kColorModulation:
             colorModulation_ = static_cast<std::int16_t>(
                 static_cast<std::uint32_t>(data2 & 0x7F) * 32767U / 127U);
             updateParameters();
             break;
-        case 0x0D: {
+        case BraidsMidiCc::kOctaveTranspose: {
             const std::uint8_t value = data2 & 0x7F;
             octaveTranspose_ =
                 value <= 25 ? -24
@@ -176,10 +206,11 @@ void BraidsEngine::onMidiMessage(
             updatePitch();
             break;
         }
-        case 123:
-            std::memset(activeNotes_, 0, sizeof(activeNotes_));
-            activeNoteCount_ = 0;
-            gate_ = false;
+        case BraidsMidiCc::kAllSoundOff:
+            clearSound();
+            break;
+        case BraidsMidiCc::kAllNotesOff:
+            clearActiveNotes();
             break;
         default:
             break;
