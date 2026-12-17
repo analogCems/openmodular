@@ -19,6 +19,8 @@ public:
         std::uint8_t data2);
     void renderBlock(std::uint16_t* outBuffer, std::size_t size);
     bool getGate() const;
+    std::uint32_t getLastRenderTimeUs() const;
+    std::uint32_t getMaxRenderTimeUs(std::uint8_t algorithm) const;
 
 private:
     static std::int16_t clampParameter(std::int32_t value);
@@ -44,6 +46,8 @@ private:
     std::uint8_t activeNoteCount_ = 0;
     bool initialized_ = false;
     bool gate_ = false;
+    std::uint32_t lastRenderTimeUs_ = 0;
+    std::uint32_t maxRenderTimeUs_[48]{};
 };
 
 } // namespace openmodular

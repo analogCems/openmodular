@@ -9,4 +9,6 @@ public:
 
 private:
     static constexpr uint8_t kChipSelectPin = 17;
+    bool hasWrittenValue_ = false;
+    uint16_t lastValue_ = 0;
 };

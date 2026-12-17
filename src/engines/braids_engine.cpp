@@ -1,6 +1,7 @@
 #include "braids_engine.h"
 
 #include <cstring>
+#include <pico/time.h>
 
 namespace openmodular {
 
@@ -25,6 +26,8 @@ void BraidsEngine::init(float sampleRate) {
     std::memset(activeNotes_, 0, sizeof(activeNotes_));
     activeNoteCount_ = 0;
     gate_ = false;
+    lastRenderTimeUs_ = 0;
+    std::memset(maxRenderTimeUs_, 0, sizeof(maxRenderTimeUs_));
 }
 
 void BraidsEngine::setShape(std::uint8_t shape) {
@@ -187,10 +190,13 @@ void BraidsEngine::onMidiMessage(
 void BraidsEngine::renderBlock(
     std::uint16_t* outBuffer,
     std::size_t size) {
+    const std::uint32_t startUs = time_us_32();
     if (!initialized_) {
         for (std::size_t i = 0; i < size; ++i) {
             outBuffer[i] = kPcmSilence;
         }
+        lastRenderTimeUs_ =
+            time_us_32() - startUs;
         return;
     }
 
@@ -226,10 +232,31 @@ void BraidsEngine::renderBlock(
         }
         updateParameters();
     }
+
+    lastRenderTimeUs_ = time_us_32() - startUs;
+    if (shape_ < sizeof(maxRenderTimeUs_) /
+                 sizeof(maxRenderTimeUs_[0])) {
+        if (lastRenderTimeUs_ > maxRenderTimeUs_[shape_]) {
+            maxRenderTimeUs_[shape_] = lastRenderTimeUs_;
+        }
+    }
 }
 
 bool BraidsEngine::getGate() const {
     return gate_;
+}
+
+std::uint32_t BraidsEngine::getLastRenderTimeUs() const {
+    return lastRenderTimeUs_;
+}
+
+std::uint32_t BraidsEngine::getMaxRenderTimeUs(
+    std::uint8_t algorithm) const {
+    if (algorithm >= sizeof(maxRenderTimeUs_) /
+                         sizeof(maxRenderTimeUs_[0])) {
+        return 0;
+    }
+    return maxRenderTimeUs_[algorithm];
 }
 
 } // namespace openmodular

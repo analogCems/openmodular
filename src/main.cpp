@@ -5,13 +5,67 @@
 #include "hal/midi_usb.h"
 #include "engines/braids_engine.h"
 
+#include <hardware/sync.h>
+#include <pico/time.h>
+
 openmodular::BraidsEngine braidsEngine;
 openmodular::MidiUart midiUart;
 openmodular::MidiUsb midiUsb;
 DAC8551 dac;
-std::uint32_t nextSampleUs = 0;
 std::uint32_t lastLedToggleMs = 0;
 bool ledState = false;
+
+namespace {
+
+constexpr std::size_t kAudioQueueSize = 128;
+constexpr std::size_t kAudioQueueMask = kAudioQueueSize - 1;
+constexpr std::size_t kBlockSize = 32;
+constexpr std::uint32_t kAudioPeriodsUs[] = {
+    21, 21, 21, 21, 21, 20
+};
+
+alignas(4) std::uint16_t audioQueue[kAudioQueueSize]{};
+volatile std::size_t audioHead = 0;
+volatile std::size_t audioTail = 0;
+std::size_t audioPeriodIndex = 0;
+alarm_pool_t* audioAlarmPool = nullptr;
+
+int64_t audioTimerCallback(alarm_id_t, void*);
+
+void scheduleNextAudioSample() {
+    if (audioAlarmPool == nullptr) {
+        return;
+    }
+
+    const std::uint32_t periodUs =
+        kAudioPeriodsUs[audioPeriodIndex];
+    audioPeriodIndex =
+        (audioPeriodIndex + 1) %
+        (sizeof(kAudioPeriodsUs) / sizeof(kAudioPeriodsUs[0]));
+    alarm_pool_add_alarm_in_us(
+        audioAlarmPool,
+        periodUs,
+        audioTimerCallback,
+        nullptr,
+        true);
+}
+
+int64_t audioTimerCallback(alarm_id_t, void*) {
+    scheduleNextAudioSample();
+
+    const std::size_t tail = audioTail;
+    const std::size_t head = audioHead;
+    __dmb();
+    if (tail != head) {
+        dac.writeRaw(audioQueue[tail]);
+        __dmb();
+        audioTail = (tail + 1) & kAudioQueueMask;
+    }
+
+    return 0;
+}
+
+} // namespace
 
 void setup() {
     constexpr std::uint8_t kGateOutPin = 15;
@@ -19,6 +73,7 @@ void setup() {
     digitalWrite(LED_BUILTIN, LOW);
     midiUart.begin();
     midiUsb.begin();
+    dac.begin();
     pinMode(kGateOutPin, OUTPUT);
     digitalWrite(kGateOutPin, LOW);
 }
@@ -43,8 +98,6 @@ void loop() {
 
 void loop1() {
     constexpr std::uint8_t kGateOutPin = 15;
-    constexpr std::uint32_t kSamplePeriodUs = 21;
-    constexpr std::size_t kBlockSize = 32;
     static bool initialized = false;
     static std::uint16_t audioBlock[kBlockSize];
 
@@ -53,9 +106,9 @@ void loop1() {
     }
 
     if (!initialized) {
-        dac.begin();
         braidsEngine.init(48000.0f);
-        nextSampleUs = micros();
+        audioAlarmPool = alarm_pool_create(1, 1);
+        scheduleNextAudioSample();
         initialized = true;
     }
 
@@ -71,15 +124,24 @@ void loop1() {
             usbMessage.status, usbMessage.data1, usbMessage.data2);
     }
 
-    const std::uint32_t nowUs = micros();
-    if (static_cast<std::int32_t>(nowUs - nextSampleUs) >= 0) {
+    const std::size_t tail = audioTail;
+    const std::size_t head = audioHead;
+    __dmb();
+    const std::size_t queued =
+        (head - tail) & kAudioQueueMask;
+    if (queued < kAudioQueueSize / 2) {
         braidsEngine.renderBlock(audioBlock, kBlockSize);
         for (std::size_t i = 0; i < kBlockSize; ++i) {
-            while (static_cast<std::int32_t>(micros() - nextSampleUs) < 0) {
+            const std::size_t nextHead =
+                (audioHead + 1) & kAudioQueueMask;
+            __dmb();
+            if (nextHead == audioTail) {
+                break;
             }
-            dac.writeRaw(audioBlock[i]);
-            nextSampleUs += kSamplePeriodUs;
+            audioQueue[audioHead] = audioBlock[i];
+            __dmb();
+            audioHead = nextHead;
         }
-        digitalWrite(kGateOutPin, braidsEngine.getGate() ? HIGH : LOW);
     }
+    digitalWrite(kGateOutPin, braidsEngine.getGate() ? HIGH : LOW);
 }
