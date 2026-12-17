@@ -1,0 +1,107 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "noise_engine.h"
+
+namespace openmodular {
+
+enum class VoiceId : std::uint8_t {
+    Kick = 0,
+    Snare,
+    Clap,
+    ClosedHat,
+    OpenHat,
+    Cymbal,
+    Count
+};
+
+enum class DrumParam : std::uint8_t {
+    Pitch = 0,
+    Decay,
+    Punch,
+    Snappy,
+    Spread,
+    Tone,
+    MetallicMix,
+    NoiseType
+};
+
+enum class CymbalMode : std::uint8_t {
+    Crash = 0,
+    Ride
+};
+
+class MinimalDrumEngine {
+public:
+    static constexpr std::uint32_t kSampleRateHz = 48000;
+    static constexpr std::uint8_t kVoiceCount =
+        static_cast<std::uint8_t>(VoiceId::Count);
+
+    MinimalDrumEngine();
+
+    void init();
+    void triggerVoice(VoiceId voice, std::uint8_t velocity);
+    void setVoiceParam(VoiceId voice, DrumParam param, std::uint8_t value);
+    void setDrift(std::uint8_t percent);
+    void setCymbalMode(CymbalMode mode);
+    void onMidiMessage(
+        std::uint8_t status,
+        std::uint8_t data1,
+        std::uint8_t data2);
+
+    std::int16_t renderSample();
+    void renderBlock(std::int16_t* outBuffer, std::size_t size);
+
+private:
+    struct VoiceParameters {
+        std::uint8_t pitch = 64;
+        std::uint8_t decay = 64;
+        std::uint8_t punch = 80;
+        std::uint8_t snappy = 80;
+        std::uint8_t spread = 64;
+        std::uint8_t tone = 80;
+        std::uint8_t metallicMix = 80;
+    };
+
+    struct VoiceState {
+        std::uint32_t phaseA = 0;
+        std::uint32_t phaseB = 0;
+        std::uint32_t samplesSinceTrigger = 0;
+        std::int32_t envelope = 0;
+        std::int32_t envelopeStep = 1;
+        std::int32_t pitchEnvelope = 0;
+        std::uint8_t pitchControl = 64;
+        std::int32_t lowpassA = 0;
+        std::int32_t lowpassB = 0;
+        std::int32_t previousHighpass = 0;
+        std::int32_t velocityGain = 0;
+        std::uint16_t clapSpacing = 0;
+    };
+
+    static bool isValidVoice(VoiceId voice);
+    static std::uint8_t clampMidiValue(std::int32_t value);
+    static std::int16_t sineSample(std::uint32_t phase);
+    static std::int32_t lowpass(
+        std::int32_t previous,
+        std::int32_t input,
+        std::uint16_t coefficientQ15);
+    static std::uint32_t frequencyIncrement(std::uint32_t frequencyHz);
+    static std::uint32_t decayDurationMs(VoiceId voice, std::uint8_t decay);
+
+    std::int16_t renderVoice(VoiceId voice);
+    void triggerChoke(VoiceId voice);
+    void updateEnvelope(VoiceState& state);
+    std::int32_t nextRandom();
+
+    VoiceParameters parameters_[kVoiceCount]{};
+    VoiceState states_[kVoiceCount]{};
+    NoiseEngine noiseEngines_[kVoiceCount];
+    std::uint32_t randomState_ = 0xC8013EA4U;
+    std::uint8_t drift_ = 0;
+    NoiseType selectedNoiseType_ = NoiseType::White;
+    CymbalMode cymbalMode_ = CymbalMode::Crash;
+};
+
+} // namespace openmodular

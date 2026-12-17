@@ -13,6 +13,7 @@
 - [x] **Motores Implementados:**
   - `MidiToCvEngine`: Conversión MIDI a voltaje (`1V/Oct`) + salida `Gate Out`.
   - `BraidsEngine`: Port en punto fijo a `48 kHz` de los 47 algoritmos de Mutable Instruments *Braids*.
+- [ ] **Motor experimental independiente:** `MinimalDrumEngine` con seis voces de batería polifónicas, parámetros MIDI GM y DSP de punto fijo; aún no integrado en `main.cpp` ni validado físicamente.
 - [x] **Portabilidad:** Compilación verificada para `pico` (`RP2040` @ 200 MHz) y `pico2` (`RP2350`).
 - [ ] **Control en vivo de Braids:** Selección de algoritmos (`0–46`), `Timbre` y `Color` vía MIDI CC / potenciómetros / botones.
 - [ ] **Interfaz de usuario:** Pantalla OLED `128×64` (`SSD1306`) + Encoder rotatorio.
