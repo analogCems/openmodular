@@ -56,6 +56,24 @@ public:
     void renderBlock(std::int16_t* outBuffer, std::size_t size);
 
 private:
+    struct SvfCoefficients {
+        std::int32_t a1 = 0;
+        std::int32_t a2 = 0;
+        std::int32_t a3 = 0;
+        std::int32_t dampingQ15 = 0;
+    };
+
+    struct SvfOutput {
+        std::int32_t lowpass = 0;
+        std::int32_t bandpass = 0;
+        std::int32_t highpass = 0;
+    };
+
+    struct SvfState {
+        std::int32_t integrator1 = 0;
+        std::int32_t integrator2 = 0;
+    };
+
     struct VoiceParameters {
         std::uint8_t freq = 64;
         std::uint8_t decay = 64;
@@ -64,6 +82,8 @@ private:
         std::uint8_t spread = 64;
         std::uint8_t tone = 80;
         std::uint8_t metallicMix = 80;
+        SvfCoefficients filterA{};
+        SvfCoefficients filterB{};
     };
 
     struct VoiceState {
@@ -86,9 +106,10 @@ private:
         std::uint32_t clapEnvelopes[3]{};
         bool active = false;
         std::uint8_t pitchControl = 64;
+        SvfState filterA{};
+        SvfState filterB{};
         std::int32_t lowpassA = 0;
         std::int32_t lowpassB = 0;
-        std::int32_t previousHighpass = 0;
         std::int32_t velocityGain = 0;
         std::uint32_t clapSpacing = 0;
     };
@@ -100,6 +121,13 @@ private:
         std::int32_t previous,
         std::int32_t input,
         std::uint16_t coefficientQ15);
+    static SvfCoefficients makeSvfCoefficients(
+        std::uint32_t frequencyHz,
+        std::int32_t dampingQ15);
+    static SvfOutput processSvf(
+        SvfState& state,
+        const SvfCoefficients& coefficients,
+        std::int32_t input);
     static std::uint32_t frequencyIncrement(std::uint32_t frequencyQ8);
     static std::uint32_t decayCoefficientQ16(std::uint32_t durationMs);
     static std::uint32_t decayCoefficientQ32(std::uint32_t durationMs);
@@ -114,6 +142,7 @@ private:
     std::int16_t renderVoice(VoiceId voice);
     void triggerChoke(VoiceId voice);
     void updateEnvelope(VoiceState& state);
+    void updateFilterCoefficients(VoiceId voice);
     std::int32_t nextRandom();
 
     VoiceParameters parameters_[kVoiceCount]{};

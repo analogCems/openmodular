@@ -32,6 +32,10 @@ constexpr std::int32_t kCymbalPeak = 10000;
 constexpr std::int32_t kCymbalNoiseGainQ15 = 40960;
 constexpr std::int32_t kSoftClipThreshold = 28000;
 constexpr std::int32_t kSoftClipRange = 4767;
+constexpr std::int32_t kQ15One = 32768;
+constexpr std::int32_t kSvfDampingButterworthQ15 = 46341;
+constexpr std::int32_t kSvfDampingMetallicQ15 = 13107;
+constexpr std::int32_t kSvfDampingCymbalQ15 = 10240;
 constexpr std::int16_t kSineTable[256] = {
     0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179, 7962, 8739, 9512, 10278, 11039, 11793,
     12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159, 20787, 21403, 22005, 22594,
@@ -99,6 +103,13 @@ std::int32_t softClip(std::int32_t sample) {
     return sample < 0 ? -clippedMagnitude : clippedMagnitude;
 }
 
+std::int32_t saturateToInt32(std::int64_t value) {
+    if (value > INT32_MAX) {
+        return INT32_MAX;
+    }
+    return value < INT32_MIN ? INT32_MIN : static_cast<std::int32_t>(value);
+}
+
 std::uint32_t mapLinear(
     std::uint8_t value,
     std::uint32_t minimum,
@@ -125,6 +136,9 @@ void MinimalDrumEngine::init() {
                 ? NoiseType::Metallic808
                 : selectedNoiseType_);
         noiseEngines_[i].setMetallicPitch(parameters_[i].freq);
+    }
+    for (std::uint8_t i = 0; i < kVoiceCount; ++i) {
+        updateFilterCoefficients(static_cast<VoiceId>(i));
     }
 }
 
@@ -159,6 +173,49 @@ std::int32_t MinimalDrumEngine::lowpass(
         static_cast<std::int64_t>(input) - previous;
     return previous + static_cast<std::int32_t>(
         (difference * coefficientQ15) >> 15);
+}
+
+MinimalDrumEngine::SvfCoefficients MinimalDrumEngine::makeSvfCoefficients(
+    std::uint32_t frequencyHz,
+    std::int32_t dampingQ15) {
+    // Approximate the bilinear pre-warping term; cache the result per control.
+    const std::uint32_t gQ15 = frequencyHz * 4U * kQ15One / kSampleRateHz;
+    const std::int64_t denominatorQ15 =
+        kQ15One +
+        (static_cast<std::int64_t>(gQ15) * (gQ15 + dampingQ15) >> 15);
+    const std::int32_t a1 = static_cast<std::int32_t>(
+        static_cast<std::int64_t>(kQ15One) * kQ15One / denominatorQ15);
+    const std::int32_t a2 = static_cast<std::int32_t>(
+        static_cast<std::int64_t>(gQ15) * a1 >> 15);
+    const std::int32_t a3 = static_cast<std::int32_t>(
+        static_cast<std::int64_t>(gQ15) * a2 >> 15);
+    return {a1, a2, a3, dampingQ15};
+}
+
+MinimalDrumEngine::SvfOutput MinimalDrumEngine::processSvf(
+    SvfState& state,
+    const SvfCoefficients& coefficients,
+    std::int32_t input) {
+    const std::int32_t v3 = saturateToInt32(
+        static_cast<std::int64_t>(input) - state.integrator2);
+    const std::int32_t v1 = saturateToInt32(
+        (static_cast<std::int64_t>(coefficients.a1) * state.integrator1 +
+         static_cast<std::int64_t>(coefficients.a2) * v3) >> 15);
+    const std::int32_t v2 = saturateToInt32(
+        static_cast<std::int64_t>(state.integrator2) +
+        ((static_cast<std::int64_t>(coefficients.a2) * state.integrator1) >>
+         15) +
+        ((static_cast<std::int64_t>(coefficients.a3) * v3) >> 15));
+
+    state.integrator1 = saturateToInt32(
+        static_cast<std::int64_t>(2) * v1 - state.integrator1);
+    state.integrator2 = saturateToInt32(
+        static_cast<std::int64_t>(2) * v2 - state.integrator2);
+    const std::int32_t highpass = saturateToInt32(
+        static_cast<std::int64_t>(input) -
+        ((static_cast<std::int64_t>(coefficients.dampingQ15) * v1) >> 15) -
+        v2);
+    return {v2, v1, highpass};
 }
 
 std::uint32_t MinimalDrumEngine::frequencyIncrement(
@@ -273,6 +330,35 @@ void MinimalDrumEngine::setVoiceParam(
         break;
     }
     }
+    updateFilterCoefficients(voice);
+}
+
+void MinimalDrumEngine::updateFilterCoefficients(VoiceId voice) {
+    VoiceParameters& parameters =
+        parameters_[static_cast<std::uint8_t>(voice)];
+    switch (voice) {
+    case VoiceId::Kick:
+        parameters.filterA = makeSvfCoefficients(
+            mapLinear(parameters.tone, 350U, 7200U),
+            kSvfDampingButterworthQ15);
+        break;
+    case VoiceId::ClosedHat:
+    case VoiceId::OpenHat:
+    case VoiceId::Cymbal:
+        parameters.filterA = makeSvfCoefficients(
+            mapLinear(parameters.freq, 1200U, 8200U),
+            voice == VoiceId::Cymbal
+                ? kSvfDampingCymbalQ15
+                : kSvfDampingMetallicQ15);
+        parameters.filterB = makeSvfCoefficients(
+            mapLinear(parameters.tone, 1800U, 8500U),
+            kSvfDampingButterworthQ15);
+        break;
+    case VoiceId::Snare:
+    case VoiceId::Clap:
+    case VoiceId::Count:
+        break;
+    }
 }
 
 void MinimalDrumEngine::setDrift(std::uint8_t percent) {
@@ -333,8 +419,9 @@ void MinimalDrumEngine::triggerVoice(VoiceId voice, std::uint8_t velocity) {
         noiseEngines_[index].setMetallicPitch(state.pitchControl);
     }
     state.pitchEnvelope = kEnvelopeMaximumQ16;
-    const std::uint32_t pitchDecayMs =
-        55U - static_cast<std::uint32_t>(parameters.punch) * 40U / 127U;
+    const std::uint32_t pitchDecayMs = voice == VoiceId::Kick
+        ? 8U - static_cast<std::uint32_t>(parameters.punch) * 3U / 127U
+        : 55U - static_cast<std::uint32_t>(parameters.punch) * 40U / 127U;
     state.pitchDecayCoefficientQ16 = decayCoefficientQ16(pitchDecayMs);
 
     if (voice == VoiceId::Snare) {
@@ -568,12 +655,6 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
         filterCoefficient = coefficientForHz(
             mapLinear(parameters.freq, 1100U, 250U));
         break;
-    case VoiceId::ClosedHat:
-    case VoiceId::OpenHat:
-    case VoiceId::Cymbal:
-        filterCoefficient = coefficientForHz(
-            mapLinear(parameters.tone, 2500U, 4000U));
-        break;
     default:
         break;
     }
@@ -600,10 +681,9 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
                                                 state.samplesSinceTrigger) *
                       12;
         }
-        state.lowpassA = lowpass(
-            state.lowpassA, sample,
-            coefficientForHz(mapLinear(parameters.tone, 500U, 7500U)));
-        sample = state.lowpassA;
+        sample = softClip(sample);
+        sample = processSvf(
+            state.filterA, parameters.filterA, sample).lowpass;
         break;
     }
     case VoiceId::Snare: {
@@ -688,15 +768,10 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
         const std::int32_t metallic = noiseEngines_[index].processMetallic();
         const std::int32_t input =
             (noise + metallic) / 2;
-        state.lowpassA = lowpass(state.lowpassA, input, filterCoefficient);
-        const std::int32_t highpass = input - state.lowpassA;
-        if (voice == VoiceId::ClosedHat) {
-            sample = highpass + multiplyQ15(
-                state.previousHighpass, 6144);
-        } else {
-            sample = highpass;
-        }
-        state.previousHighpass = highpass;
+        const std::int32_t bandpass = processSvf(
+            state.filterA, parameters.filterA, input).bandpass;
+        sample = processSvf(
+            state.filterB, parameters.filterB, bandpass).highpass;
         break;
     }
     case VoiceId::Cymbal: {
@@ -709,17 +784,10 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
             multiplyQ15(noise, 32767 - mixQ15);
         const std::int32_t gainedInput =
             multiplyQ15(input, kCymbalNoiseGainQ15);
-        state.lowpassA = lowpass(
-            state.lowpassA, gainedInput,
-            static_cast<std::uint16_t>(filterCoefficient * 3U / 4U));
-        state.lowpassB = lowpass(
-            state.lowpassB, gainedInput, filterCoefficient);
-        const std::int32_t bandpass = state.lowpassB - state.lowpassA;
-        const std::int32_t highpass = gainedInput - state.lowpassB;
-        const std::int32_t filtered =
-            cymbalMode_ == CymbalMode::Ride
-                ? (bandpass / 2) + (highpass / 2)
-                : bandpass + highpass / 3;
+        const std::int32_t bandpass = processSvf(
+            state.filterA, parameters.filterA, gainedInput).bandpass;
+        const std::int32_t filtered = processSvf(
+            state.filterB, parameters.filterB, bandpass).highpass;
         const std::uint32_t cymbalGainQ16 =
             kEnvelopeMaximumQ16 / 2U + state.transientEnvelope / 2U;
         sample = scaleByEnvelope(filtered, state.envelope);
