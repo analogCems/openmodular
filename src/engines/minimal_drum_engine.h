@@ -77,6 +77,8 @@ private:
         std::uint32_t clapDecayCoefficientQ16 = 0;
         std::uint32_t tonalEnvelope = 0;
         std::uint32_t tonalDecayCoefficientQ16 = 0;
+        std::uint32_t tonalSecondEnvelope = 0;
+        std::uint32_t tonalSecondDecayCoefficientQ16 = 0;
         std::uint32_t pitchEnvelope = 0;
         std::uint32_t pitchDecayCoefficientQ16 = 0;
         std::uint32_t transientEnvelope = 0;
@@ -94,12 +96,11 @@ private:
     static bool isValidVoice(VoiceId voice);
     static std::uint8_t clampMidiValue(std::int32_t value);
     static std::int16_t sineSample(std::uint32_t phase);
-    static std::int16_t triangleSample(std::uint32_t phase);
     static std::int32_t lowpass(
         std::int32_t previous,
         std::int32_t input,
         std::uint16_t coefficientQ15);
-    static std::uint32_t frequencyIncrement(std::uint32_t frequencyHz);
+    static std::uint32_t frequencyIncrement(std::uint32_t frequencyQ8);
     static std::uint32_t decayCoefficientQ16(std::uint32_t durationMs);
     static std::uint32_t decayCoefficientQ32(std::uint32_t durationMs);
     static std::uint32_t decayDurationMs(

@@ -4,7 +4,6 @@ namespace openmodular {
 
 namespace {
 
-constexpr std::uint32_t kPhaseIncrementPerHz = 89478;
 constexpr std::uint32_t kEnvelopeMaximumQ16 = 65535;
 constexpr std::uint32_t kEnvelopeAttackStepQ16 = 1365;
 // La etapa de decaimiento usa una envolvente de 32 bits (Q32): con Q16 el
@@ -18,14 +17,39 @@ constexpr std::uint16_t kFilterCoefficientMinQ15 = 512;
 constexpr std::uint16_t kFilterCoefficientRangeQ15 = 23000;
 constexpr std::uint32_t kChokeSamples = 240;
 constexpr std::uint32_t kSnareTonalDecayMs = 180;
-constexpr std::uint32_t kClapBurstDecayMs = 10;
+constexpr std::uint32_t kSnareSecondTonalDecayMs = 90;
+constexpr std::uint32_t kClapBurstDecayMs = 8;
 constexpr std::int32_t kKickPeak = 14500;
-constexpr std::int32_t kSnareClapPeak = 11000;
+constexpr std::int32_t kSnarePeak = 11000;
+constexpr std::int32_t kClapPeak = 20000;
+constexpr std::int32_t kClapBurstGainQ15 = 131072;
+constexpr std::int32_t kClapTailGainQ15 = 16384;
+constexpr std::int32_t kClapMakeupGainQ15 = 65536;
+constexpr std::int32_t kSnareNoiseGainQ15 = 65536;
+constexpr std::int32_t kSnareSecondModeGainQ15 = 13107;
 constexpr std::int32_t kHatCymbalPeak = 8000;
 constexpr std::int32_t kCymbalPeak = 10000;
 constexpr std::int32_t kCymbalNoiseGainQ15 = 40960;
 constexpr std::int32_t kSoftClipThreshold = 28000;
 constexpr std::int32_t kSoftClipRange = 4767;
+constexpr std::int16_t kSineTable[256] = {
+    0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179, 7962, 8739, 9512, 10278, 11039, 11793,
+    12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159, 20787, 21403, 22005, 22594,
+    23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790, 27245, 27683, 28105, 28510, 28898, 29268, 29621, 29956,
+    30273, 30571, 30852, 31113, 31356, 31580, 31785, 31971, 32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757,
+    32767, 32757, 32728, 32678, 32609, 32521, 32412, 32285, 32137, 31971, 31785, 31580, 31356, 31113, 30852, 30571,
+    30273, 29956, 29621, 29268, 28898, 28510, 28105, 27683, 27245, 26790, 26319, 25832, 25329, 24811, 24279, 23731,
+    23170, 22594, 22005, 21403, 20787, 20159, 19519, 18868, 18204, 17530, 16846, 16151, 15446, 14732, 14010, 13279,
+    12539, 11793, 11039, 10278, 9512, 8739, 7962, 7179, 6393, 5602, 4808, 4011, 3212, 2410, 1608, 804,
+    0, -804, -1608, -2410, -3212, -4011, -4808, -5602, -6393, -7179, -7962, -8739, -9512, -10278, -11039, -11793,
+    -12539, -13279, -14010, -14732, -15446, -16151, -16846, -17530, -18204, -18868, -19519, -20159, -20787, -21403, -22005, -22594,
+    -23170, -23731, -24279, -24811, -25329, -25832, -26319, -26790, -27245, -27683, -28105, -28510, -28898, -29268, -29621, -29956,
+    -30273, -30571, -30852, -31113, -31356, -31580, -31785, -31971, -32137, -32285, -32412, -32521, -32609, -32678, -32728, -32757,
+    -32767, -32757, -32728, -32678, -32609, -32521, -32412, -32285, -32137, -31971, -31785, -31580, -31356, -31113, -30852, -30571,
+    -30273, -29956, -29621, -29268, -28898, -28510, -28105, -27683, -27245, -26790, -26319, -25832, -25329, -24811, -24279, -23731,
+    -23170, -22594, -22005, -21403, -20787, -20159, -19519, -18868, -18204, -17530, -16846, -16151, -15446, -14732, -14010, -13279,
+    -12539, -11793, -11039, -10278, -9512, -8739, -7962, -7179, -6393, -5602, -4808, -4011, -3212, -2410, -1608, -804
+};
 
 std::int32_t multiplyQ15(std::int32_t value, std::int32_t gainQ15) {
     return static_cast<std::int32_t>(
@@ -48,8 +72,9 @@ std::int32_t voicePeak(VoiceId voice) {
     case VoiceId::Kick:
         return kKickPeak;
     case VoiceId::Snare:
+        return kSnarePeak;
     case VoiceId::Clap:
-        return kSnareClapPeak;
+        return kClapPeak;
     case VoiceId::ClosedHat:
     case VoiceId::OpenHat:
         return kHatCymbalPeak;
@@ -115,29 +140,15 @@ std::uint8_t MinimalDrumEngine::clampMidiValue(std::int32_t value) {
 }
 
 std::int16_t MinimalDrumEngine::sineSample(std::uint32_t phase) {
-    const std::uint16_t halfPhase =
-        static_cast<std::uint16_t>((phase >> 15) & 0xFFFFU);
-    const std::int32_t x = halfPhase & 0x7FFF;
-    const std::int32_t parabola = (x * (32767 - x) * 4) / 32767;
-    return (phase & 0x80000000U) != 0
-        ? static_cast<std::int16_t>(-parabola)
-        : static_cast<std::int16_t>(parabola);
-}
-
-std::int16_t MinimalDrumEngine::triangleSample(std::uint32_t phase) {
-    const std::uint32_t quadrant = phase >> 30;
-    const std::int32_t fraction =
-        static_cast<std::int32_t>((phase >> 15) & 0x7FFFU);
-    switch (quadrant) {
-    case 0:
-        return static_cast<std::int16_t>(fraction);
-    case 1:
-        return static_cast<std::int16_t>(32767 - fraction);
-    case 2:
-        return static_cast<std::int16_t>(-fraction);
-    default:
-        return static_cast<std::int16_t>(fraction - 32767);
-    }
+    constexpr std::uint32_t kTableIndexShift = 24;
+    constexpr std::uint32_t kTableFractionMask = 0x00FFFFFFU;
+    const std::uint32_t index = phase >> kTableIndexShift;
+    const std::uint32_t fraction = phase & kTableFractionMask;
+    const std::int32_t first = kSineTable[index];
+    const std::int32_t second = kSineTable[(index + 1U) & 0xFFU];
+    const std::int64_t interpolated =
+        (static_cast<std::int64_t>(second - first) * fraction) >> 24;
+    return static_cast<std::int16_t>(first + interpolated);
 }
 
 std::int32_t MinimalDrumEngine::lowpass(
@@ -151,8 +162,9 @@ std::int32_t MinimalDrumEngine::lowpass(
 }
 
 std::uint32_t MinimalDrumEngine::frequencyIncrement(
-    std::uint32_t frequencyHz) {
-    return frequencyHz * kPhaseIncrementPerHz;
+    std::uint32_t frequencyQ8) {
+    return static_cast<std::uint32_t>(
+        (static_cast<std::uint64_t>(frequencyQ8) << 24) / kSampleRateHz);
 }
 
 std::uint32_t MinimalDrumEngine::decayCoefficientQ16(
@@ -288,8 +300,12 @@ void MinimalDrumEngine::triggerVoice(VoiceId voice, std::uint8_t velocity) {
     const std::uint8_t index = static_cast<std::uint8_t>(voice);
     const VoiceParameters& parameters = parameters_[index];
     VoiceState& state = states_[index];
+    const std::uint32_t envelope = state.active ? state.envelope : 0;
+    const std::uint32_t envelopeFine = state.active ? state.envelopeFine : 0;
     state = VoiceState{};
-    state.envelope = 0;
+    state.envelope = envelope;
+    state.envelopeFine = envelopeFine;
+    state.attacking = true;
     state.active = true;
     state.velocityGain =
         static_cast<std::int32_t>(velocity) * 32767 / 127;
@@ -325,13 +341,16 @@ void MinimalDrumEngine::triggerVoice(VoiceId voice, std::uint8_t velocity) {
         state.tonalEnvelope = kEnvelopeMaximumQ16;
         state.tonalDecayCoefficientQ16 =
             decayCoefficientQ16(kSnareTonalDecayMs);
+        state.tonalSecondEnvelope = kEnvelopeMaximumQ16;
+        state.tonalSecondDecayCoefficientQ16 =
+            decayCoefficientQ16(kSnareSecondTonalDecayMs);
     }
     if (voice == VoiceId::Cymbal) {
         state.transientEnvelope = kEnvelopeMaximumQ16;
         state.transientDecayCoefficientQ16 = decayCoefficientQ16(18U);
     }
     if (voice == VoiceId::Clap) {
-        state.clapSpacing = mapLinear(parameters.spread, 288U, 302U);
+        state.clapSpacing = mapLinear(parameters.spread, 480U, 96U);
         state.clapDecayCoefficientQ16 =
             decayCoefficientQ16(kClapBurstDecayMs);
         state.clapEnvelopes[0] = kEnvelopeMaximumQ16;
@@ -392,6 +411,11 @@ void MinimalDrumEngine::updateEnvelope(VoiceState& state) {
     if (state.tonalEnvelope != 0) {
         state.tonalEnvelope = multiplyEnvelopeQ16(
             state.tonalEnvelope, state.tonalDecayCoefficientQ16);
+    }
+    if (state.tonalSecondEnvelope != 0) {
+        state.tonalSecondEnvelope = multiplyEnvelopeQ16(
+            state.tonalSecondEnvelope,
+            state.tonalSecondDecayCoefficientQ16);
     }
     if (state.transientEnvelope != 0) {
         state.transientEnvelope = multiplyEnvelopeQ16(
@@ -540,13 +564,9 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
         kFilterCoefficientMinQ15 +
         clampedBrightness * kFilterCoefficientRangeQ15 / 127U);
     switch (voice) {
-    case VoiceId::Snare:
-        filterCoefficient = coefficientForHz(
-            mapLinear(parameters.tone, 1800U, 8200U));
-        break;
     case VoiceId::Clap:
         filterCoefficient = coefficientForHz(
-            mapLinear(parameters.freq, 500U, 2500U));
+            mapLinear(parameters.freq, 1100U, 250U));
         break;
     case VoiceId::ClosedHat:
     case VoiceId::OpenHat:
@@ -561,15 +581,15 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
 
     switch (voice) {
     case VoiceId::Kick: {
-        const std::uint32_t baseFrequency =
-            mapLinear(state.pitchControl, 38U, 47U);
-        const std::uint32_t pitchDepth =
-            20U + static_cast<std::uint32_t>(parameters.punch) * 2U;
-        const std::uint32_t sweep = static_cast<std::uint32_t>(
-            static_cast<std::uint64_t>(pitchDepth) *
+        const std::uint32_t baseFrequencyQ8 =
+            mapLinear(state.pitchControl, 36U * 256U, 59U * 256U);
+        const std::uint32_t pitchDepthQ8 =
+            (20U + static_cast<std::uint32_t>(parameters.punch) * 2U) * 256U;
+        const std::uint32_t sweepQ8 = static_cast<std::uint32_t>(
+            static_cast<std::uint64_t>(pitchDepthQ8) *
             state.pitchEnvelope >> 16);
-        const std::uint32_t frequency = baseFrequency + sweep;
-        state.phaseA += frequencyIncrement(frequency);
+        const std::uint32_t frequencyQ8 = baseFrequencyQ8 + sweepQ8;
+        state.phaseA += frequencyIncrement(frequencyQ8);
         const std::int32_t fundamental = sineSample(state.phaseA);
         const std::int32_t harmonic = sineSample(state.phaseA * 2U);
         sample = fundamental + multiplyQ15(
@@ -587,21 +607,36 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
         break;
     }
     case VoiceId::Snare: {
-        const std::uint32_t frequency =
-            mapLinear(state.pitchControl, 150U, 60U);
-        state.phaseA += frequencyIncrement(frequency);
-        state.phaseB += frequencyIncrement(frequency * 3U / 2U);
-        const std::int32_t body =
-            (static_cast<std::int32_t>(triangleSample(state.phaseA)) +
-             triangleSample(state.phaseB)) /
-            2;
+        const std::uint32_t frequencyQ8 =
+            mapLinear(state.pitchControl, 150U * 256U, 60U * 256U);
+        state.phaseA += frequencyIncrement(frequencyQ8);
+        state.phaseB += frequencyIncrement(frequencyQ8 * 183U / 100U);
+        const std::int32_t fundamental = scaleByEnvelope(
+            sineSample(state.phaseA), state.tonalEnvelope);
+        const std::int32_t secondMode = multiplyQ15(
+            scaleByEnvelope(
+                sineSample(state.phaseB), state.tonalSecondEnvelope),
+            kSnareSecondModeGainQ15);
+        const std::int32_t body = (fundamental + secondMode) / 4;
+        const std::uint32_t tonalMixQ15 =
+            (84U + static_cast<std::uint32_t>(127U - parameters.snappy) *
+                       43U / 127U) *
+            258U;
+        const std::int32_t tonalBody =
+            multiplyQ15(body, static_cast<std::int32_t>(tonalMixQ15));
         const std::int32_t noise = noiseEngines_[index].process();
-        state.lowpassA = lowpass(state.lowpassA, noise, filterCoefficient);
+        const std::uint32_t lowCutHz =
+            mapLinear(parameters.tone, 450U, 1050U);
+        const std::uint32_t highCutHz =
+            mapLinear(parameters.tone, 3000U, 1500U);
+        state.lowpassA = lowpass(
+            state.lowpassA, noise, coefficientForHz(lowCutHz));
+        state.lowpassB = lowpass(
+            state.lowpassB, noise, coefficientForHz(highCutHz));
+        const std::int32_t bandpass = state.lowpassB - state.lowpassA;
         const std::int32_t snareNoise = multiplyQ15(
-            state.lowpassA, static_cast<std::int32_t>(parameters.snappy) * 258);
-        const std::int32_t tonalBody = multiplyQ15(
-            multiplyQ15(body / 4, state.tonalEnvelope),
-            static_cast<std::int32_t>(127U - parameters.snappy) * 258);
+            multiplyQ15(bandpass, kSnareNoiseGainQ15),
+            static_cast<std::int32_t>(parameters.snappy) * 258);
         sample = tonalBody + snareNoise;
         break;
     }
@@ -621,20 +656,24 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
                     state.clapEnvelopes[burst]);
             }
         }
-        const std::int32_t tail = multiplyQ15(
-            noiseEngines_[index].process(), 8192);
-        const std::int32_t input = burstMix / 3 + tail;
-        const std::uint16_t bandwidthQ15 = static_cast<std::uint16_t>(
-            3500U + static_cast<std::uint32_t>(parameters.tone) *
-                        10500U / 127U);
+        const std::int32_t tail =
+            elapsed >= state.clapSpacing * 3U
+                ? multiplyQ15(
+                      noiseEngines_[index].process(), kClapTailGainQ15)
+                : 0;
+        const std::int32_t input =
+            multiplyQ15(burstMix, kClapBurstGainQ15) + tail;
+        const std::uint32_t bandwidthPercent =
+            35U + static_cast<std::uint32_t>(parameters.tone) * 30U / 127U;
+        const std::uint32_t bandwidthScale = 100U + bandwidthPercent;
         const std::uint16_t lowCoefficient = static_cast<std::uint16_t>(
-            filterCoefficient > bandwidthQ15 / 2U
-                ? filterCoefficient - bandwidthQ15 / 2U
+            filterCoefficient * 100U / bandwidthScale > 512U
+                ? filterCoefficient * 100U / bandwidthScale
                 : 512U);
         const std::uint16_t highCoefficient = static_cast<std::uint16_t>(
-            filterCoefficient + bandwidthQ15 / 2U > 30000U
+            filterCoefficient * bandwidthScale / 100U > 30000U
                 ? 30000U
-                : filterCoefficient + bandwidthQ15 / 2U);
+                : filterCoefficient * bandwidthScale / 100U);
         state.lowpassA = lowpass(state.lowpassA, input, lowCoefficient);
         state.lowpassB = lowpass(state.lowpassB, input, highCoefficient);
         sample = state.lowpassB - state.lowpassA;
@@ -642,7 +681,10 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
     }
     case VoiceId::ClosedHat:
     case VoiceId::OpenHat: {
-        const std::int32_t noise = noiseEngines_[index].process();
+        const std::int32_t noise =
+            noiseEngines_[index].getType() == NoiseType::Metallic808
+                ? noiseEngines_[index].processWhite()
+                : noiseEngines_[index].process();
         const std::int32_t metallic = noiseEngines_[index].processMetallic();
         const std::int32_t input =
             (noise + metallic) / 2;
@@ -658,7 +700,7 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
         break;
     }
     case VoiceId::Cymbal: {
-        const std::int32_t noise = noiseEngines_[index].process();
+        const std::int32_t noise = noiseEngines_[index].processWhite();
         const std::int32_t metallic = noiseEngines_[index].processMetallic();
         const std::int32_t mixQ15 =
             static_cast<std::int32_t>(parameters.metallicMix) * 258;
@@ -692,6 +734,9 @@ std::int16_t MinimalDrumEngine::renderVoice(VoiceId voice) {
         sample = scaleByEnvelope(sample, state.envelope);
     }
     sample = scaleByEnvelope(sample, state.velocityGain);
+    if (voice == VoiceId::Clap) {
+        sample = multiplyQ15(sample, kClapMakeupGainQ15);
+    }
     const std::int32_t peak = voicePeak(voice);
     sample = multiplyQ15(sample, peak);
     if (sample > peak) {

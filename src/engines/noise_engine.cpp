@@ -103,10 +103,14 @@ std::int16_t NoiseEngine::whiteSample() {
         static_cast<std::int32_t>(nextRandom() >> 16) - 32768);
 }
 
+std::int16_t NoiseEngine::processWhite() {
+    return whiteSample();
+}
+
 std::int16_t NoiseEngine::process() {
     switch (type_) {
     case NoiseType::White:
-        return whiteSample();
+        return processWhite();
     case NoiseType::Metallic808:
         return processMetallic();
     case NoiseType::Clocked:

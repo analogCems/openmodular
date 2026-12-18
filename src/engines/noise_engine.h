@@ -24,6 +24,7 @@ public:
     NoiseType getType() const;
     void setRateHz(std::uint16_t rateHz);
     void setMetallicPitch(std::uint8_t value);
+    std::int16_t processWhite();
     std::int16_t processMetallic();
     std::int16_t process();
 
