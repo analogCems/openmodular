@@ -7,6 +7,12 @@ namespace {
 constexpr std::uint32_t kPhaseIncrementPerHz = 89478;
 constexpr std::uint32_t kEnvelopeMaximumQ16 = 65535;
 constexpr std::uint32_t kEnvelopeAttackStepQ16 = 1365;
+// La etapa de decaimiento usa una envolvente de 32 bits (Q32): con Q16 el
+// truncamiento de (env * coef) >> 16 resta al menos 1 LSB por muestra y la
+// cola pasa a ser lineal y mas corta que la pedida.
+constexpr std::uint32_t kEnvelopeMaximumQ32 = 0xFFFFFFFFU;
+// Por debajo de esto (~ -80 dB) la voz se da por terminada.
+constexpr std::uint32_t kEnvelopeSilenceQ16 = 6;
 constexpr std::uint32_t kQ16One = 65536;
 constexpr std::uint16_t kFilterCoefficientMinQ15 = 512;
 constexpr std::uint16_t kFilterCoefficientRangeQ15 = 23000;
@@ -160,6 +166,22 @@ std::uint32_t MinimalDrumEngine::decayCoefficientQ16(
     return decrement >= kQ16One ? 1 : kQ16One - decrement;
 }
 
+std::uint32_t MinimalDrumEngine::decayCoefficientQ32(
+    std::uint32_t durationMs) {
+    const std::uint32_t samples =
+        durationMs * kSampleRateHz / 1000U;
+    if (samples == 0) {
+        return 1;
+    }
+    // Mismo decremento que decayCoefficientQ16 (-40 dB en durationMs),
+    // pero con 32 bits de resolucion.
+    const std::uint64_t decrement =
+        (static_cast<std::uint64_t>(301465U) << 16) / samples;
+    return decrement >= 0xFFFFFFFFULL
+        ? 1U
+        : static_cast<std::uint32_t>(0xFFFFFFFFULL - decrement);
+}
+
 std::uint32_t MinimalDrumEngine::decayDurationMs(
     VoiceId voice,
     std::uint8_t decay,
@@ -285,7 +307,7 @@ void MinimalDrumEngine::triggerVoice(VoiceId voice, std::uint8_t velocity) {
         durationMs * (75U + static_cast<std::uint32_t>(velocity) * 50U /
                                  127U) /
         100U;
-    state.decayCoefficientQ16 = decayCoefficientQ16(velocityScaledMs);
+    state.decayCoefficientQ32 = decayCoefficientQ32(velocityScaledMs);
 
     const std::int32_t adjustedFreq = clampMidiValue(
         static_cast<std::int32_t>(parameters.freq) + pitchVariation);
@@ -331,21 +353,37 @@ void MinimalDrumEngine::triggerVoice(VoiceId voice, std::uint8_t velocity) {
 void MinimalDrumEngine::triggerChoke(VoiceId voice) {
     VoiceState& state = states_[static_cast<std::uint8_t>(voice)];
     if (state.active) {
-        state.decayCoefficientQ16 = decayCoefficientQ16(
+        // El choke pasa a decaimiento desde el nivel actual, aunque la voz
+        // siga en el ataque.
+        state.envelopeFine = state.envelope << 16;
+        state.attacking = false;
+        state.decayCoefficientQ32 = decayCoefficientQ32(
             kChokeSamples * 1000U / kSampleRateHz);
         state.transientEnvelope = 0;
     }
 }
 
 void MinimalDrumEngine::updateEnvelope(VoiceState& state) {
-    if (state.envelope < kEnvelopeMaximumQ16) {
+    if (state.attacking) {
         const std::uint32_t next =
             state.envelope + kEnvelopeAttackStepQ16;
-        state.envelope =
-            next > kEnvelopeMaximumQ16 ? kEnvelopeMaximumQ16 : next;
-    } else if (state.envelope != 0) {
-        state.envelope = multiplyEnvelopeQ16(
-            state.envelope, state.decayCoefficientQ16);
+        if (next >= kEnvelopeMaximumQ16) {
+            state.envelope = kEnvelopeMaximumQ16;
+            state.envelopeFine = kEnvelopeMaximumQ32;
+            state.attacking = false;
+        } else {
+            state.envelope = next;
+        }
+    } else {
+        state.envelopeFine = static_cast<std::uint32_t>(
+            (static_cast<std::uint64_t>(state.envelopeFine) *
+             state.decayCoefficientQ32) >> 32);
+        state.envelope = state.envelopeFine >> 16;
+        if (state.envelope < kEnvelopeSilenceQ16) {
+            state.envelope = 0;
+            state.envelopeFine = 0;
+            state.active = false;
+        }
     }
     if (state.pitchEnvelope != 0) {
         state.pitchEnvelope = multiplyEnvelopeQ16(
@@ -364,9 +402,6 @@ void MinimalDrumEngine::updateEnvelope(VoiceState& state) {
             state.clapEnvelopes[i] = multiplyEnvelopeQ16(
                 state.clapEnvelopes[i], state.clapDecayCoefficientQ16);
         }
-    }
-    if (state.envelope == 0) {
-        state.active = false;
     }
     ++state.samplesSinceTrigger;
 }

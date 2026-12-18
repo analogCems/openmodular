@@ -71,7 +71,9 @@ private:
         std::uint32_t phaseB = 0;
         std::uint32_t samplesSinceTrigger = 0;
         std::uint32_t envelope = 0;
-        std::uint32_t decayCoefficientQ16 = 0;
+        std::uint32_t envelopeFine = 0;
+        std::uint32_t decayCoefficientQ32 = 0;
+        bool attacking = true;
         std::uint32_t clapDecayCoefficientQ16 = 0;
         std::uint32_t tonalEnvelope = 0;
         std::uint32_t tonalDecayCoefficientQ16 = 0;
@@ -99,6 +101,7 @@ private:
         std::uint16_t coefficientQ15);
     static std::uint32_t frequencyIncrement(std::uint32_t frequencyHz);
     static std::uint32_t decayCoefficientQ16(std::uint32_t durationMs);
+    static std::uint32_t decayCoefficientQ32(std::uint32_t durationMs);
     static std::uint32_t decayDurationMs(
         VoiceId voice,
         std::uint8_t decay,
