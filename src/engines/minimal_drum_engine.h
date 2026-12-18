@@ -18,7 +18,8 @@ enum class VoiceId : std::uint8_t {
 };
 
 enum class DrumParam : std::uint8_t {
-    Pitch = 0,
+    Freq = 0,
+    Pitch = Freq,
     Decay,
     Punch,
     Snappy,
@@ -56,10 +57,10 @@ public:
 
 private:
     struct VoiceParameters {
-        std::uint8_t pitch = 64;
+        std::uint8_t freq = 64;
         std::uint8_t decay = 64;
         std::uint8_t punch = 80;
-        std::uint8_t snappy = 80;
+        std::uint8_t snappy = 127;
         std::uint8_t spread = 64;
         std::uint8_t tone = 80;
         std::uint8_t metallicMix = 80;
@@ -69,26 +70,42 @@ private:
         std::uint32_t phaseA = 0;
         std::uint32_t phaseB = 0;
         std::uint32_t samplesSinceTrigger = 0;
-        std::int32_t envelope = 0;
-        std::int32_t envelopeStep = 1;
-        std::int32_t pitchEnvelope = 0;
+        std::uint32_t envelope = 0;
+        std::uint32_t decayCoefficientQ16 = 0;
+        std::uint32_t clapDecayCoefficientQ16 = 0;
+        std::uint32_t tonalEnvelope = 0;
+        std::uint32_t tonalDecayCoefficientQ16 = 0;
+        std::uint32_t pitchEnvelope = 0;
+        std::uint32_t pitchDecayCoefficientQ16 = 0;
+        std::uint32_t transientEnvelope = 0;
+        std::uint32_t transientDecayCoefficientQ16 = 0;
+        std::uint32_t clapEnvelopes[3]{};
+        bool active = false;
         std::uint8_t pitchControl = 64;
         std::int32_t lowpassA = 0;
         std::int32_t lowpassB = 0;
         std::int32_t previousHighpass = 0;
         std::int32_t velocityGain = 0;
-        std::uint16_t clapSpacing = 0;
+        std::uint32_t clapSpacing = 0;
     };
 
     static bool isValidVoice(VoiceId voice);
     static std::uint8_t clampMidiValue(std::int32_t value);
     static std::int16_t sineSample(std::uint32_t phase);
+    static std::int16_t triangleSample(std::uint32_t phase);
     static std::int32_t lowpass(
         std::int32_t previous,
         std::int32_t input,
         std::uint16_t coefficientQ15);
     static std::uint32_t frequencyIncrement(std::uint32_t frequencyHz);
-    static std::uint32_t decayDurationMs(VoiceId voice, std::uint8_t decay);
+    static std::uint32_t decayCoefficientQ16(std::uint32_t durationMs);
+    static std::uint32_t decayDurationMs(
+        VoiceId voice,
+        std::uint8_t decay,
+        CymbalMode cymbalMode);
+    static std::uint32_t multiplyEnvelopeQ16(
+        std::uint32_t envelope,
+        std::uint32_t coefficientQ16);
 
     std::int16_t renderVoice(VoiceId voice);
     void triggerChoke(VoiceId voice);

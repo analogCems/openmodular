@@ -23,6 +23,8 @@ public:
     void setType(NoiseType type);
     NoiseType getType() const;
     void setRateHz(std::uint16_t rateHz);
+    void setMetallicPitch(std::uint8_t value);
+    std::int16_t processMetallic();
     std::int16_t process();
 
 private:
@@ -32,6 +34,7 @@ private:
     NoiseType type_ = NoiseType::White;
     std::uint32_t randomState_ = 0xA341316CU;
     std::uint32_t phases_[6]{};
+    std::uint32_t metallicIncrements_[6]{};
     std::uint32_t rateHz_ = 1200;
     std::uint32_t samplesUntilClock_ = 0;
     std::int32_t heldSample_ = 0;

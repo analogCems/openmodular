@@ -9,6 +9,8 @@ constexpr std::uint32_t kMetallicFrequenciesHz[6] = {
 };
 constexpr std::uint32_t kPhaseIncrementPerHz = 89478;
 constexpr std::uint32_t kPinkCoefficientQ15 = 768;
+constexpr std::uint32_t kMetallicPitchBaseQ16 = 32768;
+constexpr std::uint32_t kMetallicPitchRangeQ16 = 65536;
 
 std::int16_t squareWave(std::uint32_t phase) {
     return (phase & 0x80000000U) != 0 ? 32767 : -32767;
@@ -29,6 +31,7 @@ void NoiseEngine::init(std::uint32_t seed) {
     for (std::uint8_t i = 0; i < 6; ++i) {
         phases_[i] = nextRandom();
     }
+    setMetallicPitch(64);
     heldSample_ = whiteSample();
     samplesUntilClock_ = 0;
     pinkState_ = 0;
@@ -55,6 +58,22 @@ void NoiseEngine::setRateHz(std::uint16_t rateHz) {
     rateHz_ = rateHz;
 }
 
+void NoiseEngine::setMetallicPitch(std::uint8_t value) {
+    if (value > 127) {
+        value = 127;
+    }
+    const std::uint32_t pitchQ16 =
+        kMetallicPitchBaseQ16 +
+        static_cast<std::uint32_t>(value) * kMetallicPitchRangeQ16 / 127U;
+    for (std::uint8_t i = 0; i < 6; ++i) {
+        const std::uint32_t frequency =
+            static_cast<std::uint32_t>(
+                static_cast<std::uint64_t>(kMetallicFrequenciesHz[i]) *
+                pitchQ16 >> 16);
+        metallicIncrements_[i] = frequency * kPhaseIncrementPerHz;
+    }
+}
+
 std::uint32_t NoiseEngine::nextRandom() {
     std::uint32_t value = randomState_;
     value ^= value << 13;
@@ -62,6 +81,21 @@ std::uint32_t NoiseEngine::nextRandom() {
     value ^= value << 5;
     randomState_ = value;
     return value;
+}
+
+std::int16_t NoiseEngine::processMetallic() {
+    std::int32_t sample = 0;
+    for (std::uint8_t i = 0; i < 6; ++i) {
+        phases_[i] += metallicIncrements_[i];
+        sample += squareWave(phases_[i]);
+    }
+    sample /= 5;
+    if (sample < -32768) {
+        sample = -32768;
+    } else if (sample > 32767) {
+        sample = 32767;
+    }
+    return static_cast<std::int16_t>(sample);
 }
 
 std::int16_t NoiseEngine::whiteSample() {
@@ -73,15 +107,8 @@ std::int16_t NoiseEngine::process() {
     switch (type_) {
     case NoiseType::White:
         return whiteSample();
-    case NoiseType::Metallic808: {
-        std::int32_t sample = 0;
-        for (std::uint8_t i = 0; i < 6; ++i) {
-            phases_[i] += kMetallicFrequenciesHz[i] *
-                          kPhaseIncrementPerHz;
-            sample += squareWave(phases_[i]);
-        }
-        return static_cast<std::int16_t>(sample / 6);
-    }
+    case NoiseType::Metallic808:
+        return processMetallic();
     case NoiseType::Clocked:
         if (samplesUntilClock_ == 0) {
             heldSample_ = whiteSample();
